@@ -1,0 +1,1671 @@
+(function () {
+  'use strict';
+
+  var STORAGE_KEY = 'yuqiao_data_v1';
+  var WEATHER_CACHE_KEY = 'yuqiao_weather_cache_v1';
+  var GEO_CACHE_KEY = 'yuqiao_geo_cache_v1';
+  var WEATHER_TTL_MS = 2 * 60 * 60 * 1000;
+  var TOPIC_TAGS = ['轻松日常', '兴趣深聊', '推进关系'];
+
+  var SCENES = ['刚下班', '周末闲聊', '冷场破冰', '准备约见', '延续上次'];
+  var STAGES = ['初识破冰', '逐渐熟悉', '准备约见', '见面升温'];
+  var PACES = ['慢热简短', '正常互动', '健谈爱分享'];
+  var TONES = ['随和接地气', '幽默调侃', '温暖真诚'];
+  var PROVIDERS = [
+    { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    { id: 'zhipu', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
+    { id: 'siliconflow', label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct' },
+    { id: 'qwen', label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+    { id: 'custom', label: '自定义', baseUrl: '', model: '' }
+  ];
+
+  var currentTab = 'today';
+  var selectedScene = '刚下班';
+  var historyFilterMatchId = 'all';
+  var toastTimer = null;
+  var isGenerating = false;
+  var isTestingAi = false;
+
+  function uid(prefix) {
+    return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+  }
+
+  function formatShortDate(date) {
+    var d = date || new Date();
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  }
+
+  function getTodayIsoDate() {
+    var d = new Date();
+    var y = d.getFullYear();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    return y + '-' + m + '-' + day;
+  }
+
+  function formatFullDate() {
+    var d = new Date();
+    return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  }
+
+  function getTimeContextLabel() {
+    var now = new Date();
+    var days = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    var h = now.getHours();
+    var period = h < 11 ? '早' : (h < 14 ? '午' : (h < 18 ? '下午' : '晚'));
+    return days[now.getDay()] + period;
+  }
+
+  function createDefaultData() {
+    var matchId = 'match_demo_lin';
+    return {
+      activeMatchId: matchId,
+      me: {
+        city: '上海',
+        district: '浦东新区',
+        job: '产品运营',
+        interests: '徒步、做饭、看悬疑电影',
+        tone: '随和接地气'
+      },
+      ai: {
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        apiKey: ''
+      },
+      matches: [
+        {
+          id: matchId,
+          name: '林小姐',
+          city: '杭州',
+          district: '西湖区',
+          stage: '逐渐熟悉',
+          pace: '正常互动',
+          traits: '胶片摄影、养了一只橘猫、喜欢清淡日料',
+          avoid: '不爱聊加班和催婚',
+          notes: [
+            { id: 'n_1', date: '12月8日', ts: 1733660000000, text: '发朋友圈吐槽项目赶工，配了张公司楼下晚霞图' },
+            { id: 'n_2', date: '12月6日', ts: 1733480000000, text: '微信聊到她上周想去城西看胶片摄影展，还没来得及去' },
+            { id: 'n_3', date: '12月3日', ts: 1733220000000, text: '她说家里橘猫叫大橘，最近换粮有点挑食' }
+          ],
+          todayTopics: [
+            {
+              id: 't_1',
+              tag: '轻松日常',
+              opener: '看杭州晚上在下小雨，你下班到家没，我这边风吹得挺凉',
+              followup: '她说淋雨或难打车就顺着聊下班堵车，自然问一句晚饭吃了啥',
+              talked: false
+            },
+            {
+              id: 't_2',
+              tag: '兴趣深聊',
+              opener: '城西那个胶片展你去了吗，看网上说周末排队挺久',
+              followup: '去了就问最喜欢哪组照片，没去就顺口聊她平时爱拍街景还是风景',
+              talked: false
+            },
+            {
+              id: 't_3',
+              tag: '推进关系',
+              opener: '城西那家手工乌冬面你吃过没，看评价不错，周末想去试试',
+              followup: '她要是推荐别的店，直接顺话约下次一起去尝',
+              talked: true
+            }
+          ],
+          history: []
+        }
+      ]
+    };
+  }
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        var initial = createDefaultData();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
+        return initial;
+      }
+      var parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.matches)) {
+        return createDefaultData();
+      }
+      return parsed;
+    } catch (e) {
+      return createDefaultData();
+    }
+  }
+
+  var state = loadState();
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      showToast('本机存储空间不足，请先导出备份');
+    }
+  }
+
+  function getActiveMatch() {
+    if (!state.matches.length) return null;
+    for (var i = 0; i < state.matches.length; i++) {
+      if (state.matches[i].id === state.activeMatchId) return state.matches[i];
+    }
+    state.activeMatchId = state.matches[0].id;
+    return state.matches[0];
+  }
+
+  function showToast(msg) {
+    var el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('is-visible');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.classList.remove('is-visible');
+    }, 2200);
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast('已复制，可直接去微信粘贴');
+      }).catch(function () {
+        fallbackCopy(text);
+      });
+      return;
+    }
+    fallbackCopy(text);
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast('已复制，可直接去微信粘贴');
+    } catch (e) {
+      showToast('复制失败，请长按文字手动复制');
+    }
+    document.body.removeChild(ta);
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function switchTab(tab) {
+    currentTab = tab;
+    var views = ['today', 'matches', 'settings'];
+    for (var i = 0; i < views.length; i++) {
+      var v = document.getElementById('view-' + views[i]);
+      if (v) v.classList.toggle('is-active', views[i] === tab);
+    }
+    var navBtns = document.querySelectorAll('.nav-item');
+    for (var j = 0; j < navBtns.length; j++) {
+      navBtns[j].classList.toggle('is-active', navBtns[j].getAttribute('data-tab') === tab);
+    }
+    if (tab === 'today') renderToday();
+    if (tab === 'matches') renderMatches();
+    if (tab === 'settings') renderSettings();
+  }
+
+  function renderToday() {
+    var match = getActiveMatch();
+    var nameEl = document.getElementById('today-match-name');
+    var stageEl = document.getElementById('today-match-stage');
+    var metaEl = document.getElementById('today-context-meta');
+    var scenesEl = document.getElementById('scene-pills');
+    var container = document.getElementById('topics-container');
+    var ctaDock = document.getElementById('today-cta-dock');
+    var genLabel = document.getElementById('generate-btn-label');
+
+    // Scene pills
+    scenesEl.innerHTML = SCENES.map(function (scene) {
+      var selected = selectedScene === scene ? ' is-selected' : '';
+      return '<button class="pill' + selected + '" type="button" data-scene="' + escapeHtml(scene) + '">' + escapeHtml(scene) + '</button>';
+    }).join('');
+
+    if (!match) {
+      nameEl.textContent = '暂无对象';
+      stageEl.classList.add('is-hidden');
+      metaEl.textContent = getTimeContextLabel();
+      ctaDock.classList.add('is-hidden');
+      container.innerHTML =
+        '<div class="empty-box">' +
+        '<p class="empty-box__text">先建一个相亲对象档案，才能生成贴合你们日常的话题。</p>' +
+        '<button id="empty-create-match" class="btn btn--primary" type="button">新建对象</button>' +
+        '</div>';
+      var emptyBtn = document.getElementById('empty-create-match');
+      if (emptyBtn) {
+        emptyBtn.addEventListener('click', function () {
+          createNewMatchAndOpen();
+        });
+      }
+      return;
+    }
+
+    stageEl.classList.remove('is-hidden');
+    ctaDock.classList.remove('is-hidden');
+    nameEl.textContent = match.name || '未命名对象';
+    stageEl.textContent = match.stage || '初识破冰';
+
+    var myCity = (state.me.city || '').trim();
+    var myDistrict = (state.me.district || '').trim();
+    var herCity = (match.city || '').trim();
+    var herDistrict = (match.district || '').trim();
+    metaEl.textContent = formatContextLine(myCity, myDistrict, herCity, herDistrict, null, null);
+    refreshWeatherForToday(match.id);
+
+    var topics = match.todayTopics || [];
+    var isTodayBatch = topics.length > 0 && match.todayDate === getTodayIsoDate();
+    genLabel.textContent = isTodayBatch ? '换一批话题' : '生成今日话题';
+
+    if (!topics.length) {
+      container.innerHTML =
+        '<div class="empty-box">' +
+        '<p class="empty-box__text">点击下方按钮，生成今天的 3 个话题。</p>' +
+        '</div>';
+      return;
+    }
+
+    container.innerHTML = topics.map(function (t) {
+      var talkedCls = t.talked ? ' is-talked' : '';
+      var doneCls = t.talked ? ' is-done' : '';
+      var badge = t.talked ? '<span class="talked-badge">已聊过</span>' : '';
+      var talkBtnLabel = t.talked ? '已聊过' : '标为已聊';
+      return (
+        '<article class="card' + talkedCls + '" data-topic-id="' + escapeHtml(t.id) + '">' +
+          '<div class="topic-card__head">' +
+            '<span class="topic-tag">' + escapeHtml(t.tag) + '</span>' +
+            badge +
+          '</div>' +
+          '<p class="topic-card__opener">' + escapeHtml(t.opener) + '</p>' +
+          '<div class="followup-box">' +
+            '<span class="followup-box__label">接话延伸</span>' +
+            '<p class="followup-box__text">' + escapeHtml(t.followup) + '</p>' +
+          '</div>' +
+          '<div class="card-actions">' +
+            '<button class="btn btn--secondary" type="button" data-action="copy" data-topic-id="' + escapeHtml(t.id) + '">' +
+              '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+              '<span>复制开场白</span>' +
+            '</button>' +
+            '<button class="btn btn--secondary' + doneCls + '" type="button" data-action="talked" data-topic-id="' + escapeHtml(t.id) + '">' +
+              '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>' +
+              '<span>' + talkBtnLabel + '</span>' +
+            '</button>' +
+          '</div>' +
+        '</article>'
+      );
+    }).join('');
+  }
+
+  function renderMatches() {
+    var pillsEl = document.getElementById('match-switcher-pills');
+    var bodyEl = document.getElementById('matches-body');
+    var match = getActiveMatch();
+
+    pillsEl.innerHTML = state.matches.map(function (m) {
+      var selected = match && m.id === match.id ? ' is-selected' : '';
+      return '<button class="pill' + selected + '" type="button" role="tab" data-match-id="' + escapeHtml(m.id) + '">' + escapeHtml(m.name || '未命名') + '</button>';
+    }).join('');
+
+    if (!match) {
+      bodyEl.innerHTML =
+        '<div class="empty-box">' +
+        '<p class="empty-box__text">还没有相亲对象档案，点下方按钮建一个吧。</p>' +
+        '<button id="matches-empty-new" class="btn btn--primary" type="button">新建对象</button>' +
+        '</div>';
+      var btn = document.getElementById('matches-empty-new');
+      if (btn) btn.addEventListener('click', createNewMatchAndOpen);
+      return;
+    }
+
+    var stagePills = STAGES.map(function (s) {
+      var sel = match.stage === s ? ' is-selected' : '';
+      return '<button class="pill' + sel + '" type="button" data-field="stage" data-val="' + escapeHtml(s) + '">' + escapeHtml(s) + '</button>';
+    }).join('');
+
+    var pacePills = PACES.map(function (p) {
+      var sel = match.pace === p ? ' is-selected' : '';
+      return '<button class="pill' + sel + '" type="button" data-field="pace" data-val="' + escapeHtml(p) + '">' + escapeHtml(p) + '</button>';
+    }).join('');
+
+    var notesHtml = match.notes.length
+      ? '<div class="note-list">' + match.notes.map(function (n) {
+          return (
+            '<div class="note-row" data-note-id="' + escapeHtml(n.id) + '">' +
+              '<div class="note-row__body">' +
+                '<span class="note-date">' + escapeHtml(n.date) + '</span>' +
+                '<p class="note-row__text">' + escapeHtml(n.text) + '</p>' +
+              '</div>' +
+              '<button class="icon-btn" type="button" data-delete-note="' + escapeHtml(n.id) + '" aria-label="删除这条近况">' +
+                '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+              '</button>' +
+            '</div>'
+          );
+        }).join('') + '</div>'
+      : '<div class="empty-box"><p class="empty-box__text">还没有近况记录，随手记一句她的朋友圈或微信聊天内容，话题会更贴近你们。</p></div>';
+
+    bodyEl.innerHTML =
+      '<section class="card">' +
+        '<label class="field">' +
+          '<span class="field__label">称呼</span>' +
+          '<textarea id="match-name-input" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="name" placeholder="如：林小姐">' + escapeHtml(match.name) + '</textarea>' +
+        '</label>' +
+        '<div class="form-grid-2">' +
+          '<label class="field">' +
+            '<span class="field__label">所在城市</span>' +
+            '<textarea class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="city" placeholder="如：杭州">' + escapeHtml(match.city) + '</textarea>' +
+          '</label>' +
+          '<label class="field">' +
+            '<span class="field__label">区县（选填）</span>' +
+            '<textarea class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="district" placeholder="如：西湖区">' + escapeHtml(match.district || '') + '</textarea>' +
+          '</label>' +
+        '</div>' +
+        '<div class="field">' +
+          '<span class="field__label">关系阶段</span>' +
+          '<div class="pill-wrap">' + stagePills + '</div>' +
+        '</div>' +
+        '<div class="field">' +
+          '<span class="field__label">对方回应节奏</span>' +
+          '<div class="pill-wrap">' + pacePills + '</div>' +
+        '</div>' +
+        '<label class="field">' +
+          '<span class="field__label">兴趣与性格</span>' +
+          '<textarea class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="traits" placeholder="如：胶片摄影、养猫、喜欢清淡日料">' + escapeHtml(match.traits) + '</textarea>' +
+        '</label>' +
+        '<label class="field">' +
+          '<span class="field__label">避雷点</span>' +
+          '<textarea class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="avoid" placeholder="如：不爱聊加班和催婚">' + escapeHtml(match.avoid) + '</textarea>' +
+        '</label>' +
+        '<div class="card__footer-row">' +
+          '<button id="delete-match-btn" class="danger-link" type="button">删除对象</button>' +
+        '</div>' +
+      '</section>' +
+
+      '<div class="section-head">' +
+        '<h2 class="section-head__title">近况随手记</h2>' +
+      '</div>' +
+
+      '<section class="card">' +
+        '<textarea id="new-note-input" class="textarea" placeholder="记一句她的近况，或直接粘贴微信聊天片段…"></textarea>' +
+        '<div class="note-capture__footer">' +
+          '<button id="add-note-btn" class="btn btn--primary btn--compact" type="button">记一笔</button>' +
+        '</div>' +
+      '</section>' +
+
+      notesHtml;
+  }
+
+  function renderSettings() {
+    document.getElementById('me-city').value = state.me.city || '';
+    document.getElementById('me-district').value = state.me.district || '';
+    document.getElementById('me-job').value = state.me.job || '';
+    document.getElementById('me-interests').value = state.me.interests || '';
+
+    document.getElementById('me-tone-pills').innerHTML = TONES.map(function (tone) {
+      var sel = state.me.tone === tone ? ' is-selected' : '';
+      return '<button class="pill' + sel + '" type="button" data-me-tone="' + escapeHtml(tone) + '">' + escapeHtml(tone) + '</button>';
+    }).join('');
+
+    document.getElementById('ai-provider-pills').innerHTML = PROVIDERS.map(function (p) {
+      var sel = state.ai.provider === p.id ? ' is-selected' : '';
+      return '<button class="pill' + sel + '" type="button" data-ai-provider="' + escapeHtml(p.id) + '">' + escapeHtml(p.label) + '</button>';
+    }).join('');
+
+    var isCustom = state.ai.provider === 'custom';
+    document.getElementById('ai-custom-fields').classList.toggle('is-hidden', !isCustom);
+    document.getElementById('ai-baseurl').value = state.ai.baseUrl || '';
+    document.getElementById('ai-model').value = state.ai.model || '';
+    document.getElementById('ai-apikey').value = state.ai.apiKey || '';
+
+    document.getElementById('history-talked-count').textContent = collectTalkedHistory('all').length + ' 条';
+  }
+
+  function collectTalkedHistory(filterMatchId) {
+    var items = [];
+    var seen = {};
+    var filterId = filterMatchId || 'all';
+    for (var i = 0; i < state.matches.length; i++) {
+      var m = state.matches[i];
+      if (filterId !== 'all' && m.id !== filterId) continue;
+      var matchName = m.name || '未命名对象';
+
+      var hList = m.history || [];
+      for (var h = 0; h < hList.length; h++) {
+        var hi = hList[h];
+        if (!hi || !hi.opener) continue;
+        var key = m.id + '::' + hi.opener;
+        if (seen[key]) continue;
+        seen[key] = true;
+        items.push({
+          matchId: m.id,
+          matchName: matchName,
+          source: 'history',
+          id: hi.id || '',
+          tag: hi.tag || '已聊过',
+          opener: hi.opener,
+          date: hi.date || '',
+          ts: hi.ts || 0
+        });
+      }
+
+      var tList = m.todayTopics || [];
+      for (var j = 0; j < tList.length; j++) {
+        var ti = tList[j];
+        if (!ti || !ti.talked || !ti.opener) continue;
+        var tKey = m.id + '::' + ti.opener;
+        if (seen[tKey]) continue;
+        seen[tKey] = true;
+        items.push({
+          matchId: m.id,
+          matchName: matchName,
+          source: 'today',
+          id: ti.id || '',
+          tag: ti.tag || '已聊过',
+          opener: ti.opener,
+          date: m.todayDate ? m.todayDate.slice(5).replace('-', '月') + '日' : '今日',
+          ts: Date.now()
+        });
+      }
+    }
+    items.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+    return items;
+  }
+
+  function openHistorySheet() {
+    historyFilterMatchId = 'all';
+    renderHistorySheet();
+    document.getElementById('history-sheet-backdrop').classList.add('is-open');
+  }
+
+  function closeHistorySheet() {
+    document.getElementById('history-sheet-backdrop').classList.remove('is-open');
+  }
+
+  function renderHistorySheet() {
+    var filterEl = document.getElementById('history-filter-pills');
+    var listEl = document.getElementById('history-list');
+
+    if (state.matches.length > 1) {
+      filterEl.classList.remove('is-hidden');
+      var pillsHtml = '<button class="pill' + (historyFilterMatchId === 'all' ? ' is-selected' : '') +
+        '" type="button" data-history-filter="all">全部</button>';
+      pillsHtml += state.matches.map(function (m) {
+        var sel = historyFilterMatchId === m.id ? ' is-selected' : '';
+        return '<button class="pill' + sel + '" type="button" data-history-filter="' + escapeHtml(m.id) + '">' +
+          escapeHtml(m.name || '未命名') + '</button>';
+      }).join('');
+      filterEl.innerHTML = pillsHtml;
+    } else {
+      filterEl.classList.add('is-hidden');
+      filterEl.innerHTML = '';
+    }
+
+    var items = collectTalkedHistory(historyFilterMatchId);
+    if (!items.length) {
+      listEl.innerHTML =
+        '<div class="empty-box">' +
+        '<p class="empty-box__text">还没有标为“已聊过”的话题，在首页点“标为已聊”后就会记在这里。</p>' +
+        '</div>';
+      return;
+    }
+
+    listEl.innerHTML = items.map(function (item, idx) {
+      var matchBadge = historyFilterMatchId === 'all'
+        ? '<span class="stage-tag">' + escapeHtml(item.matchName) + '</span>'
+        : '';
+      return (
+        '<div class="history-item" data-history-idx="' + idx + '">' +
+          '<div class="history-item__meta">' +
+            '<span class="history-item__tags">' +
+              '<span class="topic-tag">' + escapeHtml(item.tag) + '</span>' +
+              matchBadge +
+            '</span>' +
+            '<span>' + escapeHtml(item.date) + '</span>' +
+          '</div>' +
+          '<p class="history-item__opener">' + escapeHtml(item.opener) + '</p>' +
+          '<div class="history-item__actions">' +
+            '<button class="btn btn--secondary btn--xs" type="button" data-history-action="copy" data-history-match="' +
+              escapeHtml(item.matchId) + '" data-history-opener="' + escapeHtml(item.opener) + '">复制</button>' +
+            '<button class="btn btn--secondary btn--xs" type="button" data-history-action="delete" data-history-match="' +
+              escapeHtml(item.matchId) + '" data-history-opener="' + escapeHtml(item.opener) + '">删除</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }).join('');
+  }
+
+  function deleteHistoryItem(matchId, openerText) {
+    var match = null;
+    for (var i = 0; i < state.matches.length; i++) {
+      if (state.matches[i].id === matchId) {
+        match = state.matches[i];
+        break;
+      }
+    }
+    if (!match) return;
+    if (Array.isArray(match.history)) {
+      match.history = match.history.filter(function (h) { return h.opener !== openerText; });
+    }
+    if (Array.isArray(match.todayTopics)) {
+      for (var j = 0; j < match.todayTopics.length; j++) {
+        if (match.todayTopics[j].opener === openerText) {
+          match.todayTopics[j].talked = false;
+        }
+      }
+    }
+    saveState();
+    renderHistorySheet();
+    renderSettings();
+    showToast('已移除这条记录');
+  }
+
+  function exportBackup() {
+    var d = new Date();
+    var stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+    var payload = {
+      app: 'yuqiao',
+      version: 1,
+      exportedAt: d.toISOString(),
+      data: state
+    };
+    var json = JSON.stringify(payload, null, 2);
+    var blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = '语桥备份-' + stamp + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    showToast('已导出备份文件，请妥善保存');
+  }
+
+  function normalizeImportedState(rawObj) {
+    if (!rawObj || typeof rawObj !== 'object') {
+      throw new Error('Invalid backup object');
+    }
+    if (rawObj.app && rawObj.app !== 'yuqiao') {
+      throw new Error('Not a yuqiao backup');
+    }
+    var src = (rawObj.app === 'yuqiao' && rawObj.data && typeof rawObj.data === 'object') ? rawObj.data : rawObj;
+    if (!Array.isArray(src.matches)) {
+      throw new Error('Missing matches array');
+    }
+
+    var srcMe = src.me && typeof src.me === 'object' ? src.me : {};
+    var srcAi = src.ai && typeof src.ai === 'object' ? src.ai : {};
+    var normalizedMatches = src.matches.map(function (m, idx) {
+      var item = m && typeof m === 'object' ? m : {};
+      return {
+        id: String(item.id || uid('match_' + idx)),
+        name: String(item.name || '未命名对象'),
+        city: String(item.city || ''),
+        district: String(item.district || ''),
+        stage: String(item.stage || '初识破冰'),
+        pace: String(item.pace || '正常互动'),
+        traits: String(item.traits || ''),
+        avoid: String(item.avoid || ''),
+        notes: Array.isArray(item.notes) ? item.notes.filter(function (n) {
+          return n && typeof n.text === 'string';
+        }).map(function (n) {
+          return {
+            id: String(n.id || uid('note')),
+            date: String(n.date || formatShortDate(new Date())),
+            ts: Number(n.ts) || Date.now(),
+            text: n.text
+          };
+        }) : [],
+        todayTopics: Array.isArray(item.todayTopics) ? item.todayTopics.filter(function (t) {
+          return t && typeof t.opener === 'string';
+        }).map(function (t) {
+          return {
+            id: String(t.id || uid('t')),
+            tag: String(t.tag || '轻松日常'),
+            opener: t.opener,
+            followup: String(t.followup || ''),
+            talked: !!t.talked
+          };
+        }) : [],
+        todayDate: item.todayDate ? String(item.todayDate) : '',
+        history: Array.isArray(item.history) ? item.history.filter(function (h) {
+          return h && typeof h.opener === 'string';
+        }).map(function (h) {
+          return {
+            id: String(h.id || uid('h')),
+            date: String(h.date || ''),
+            ts: Number(h.ts) || 0,
+            tag: String(h.tag || '已聊过'),
+            opener: h.opener,
+            followup: String(h.followup || '')
+          };
+        }) : []
+      };
+    });
+
+    var activeId = String(src.activeMatchId || '');
+    var hasActive = normalizedMatches.some(function (m) { return m.id === activeId; });
+    if (!hasActive) {
+      activeId = normalizedMatches.length ? normalizedMatches[0].id : '';
+    }
+
+    return {
+      activeMatchId: activeId,
+      me: {
+        city: String(srcMe.city || ''),
+        district: String(srcMe.district || ''),
+        job: String(srcMe.job || ''),
+        interests: String(srcMe.interests || ''),
+        tone: String(srcMe.tone || '随和接地气')
+      },
+      ai: {
+        provider: String(srcAi.provider || 'deepseek'),
+        baseUrl: String(srcAi.baseUrl || 'https://api.deepseek.com/v1'),
+        model: String(srcAi.model || 'deepseek-chat'),
+        apiKey: String(srcAi.apiKey || '')
+      },
+      matches: normalizedMatches
+    };
+  }
+
+  function handleImportFileChange(event) {
+    var input = event.target;
+    var file = input && input.files && input.files[0];
+    if (!file) return;
+
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var parsed = JSON.parse(String(reader.result || ''));
+        var nextState = normalizeImportedState(parsed);
+        var matchCount = nextState.matches.length;
+        var noteCount = nextState.matches.reduce(function (sum, m) { return sum + m.notes.length; }, 0);
+        if (window.confirm('确定恢复备份吗？将覆盖当前本机数据（备份内含 ' + matchCount + ' 位对象、' + noteCount + ' 条近况）。')) {
+          state = nextState;
+          historyFilterMatchId = 'all';
+          saveState();
+          renderSettings();
+          showToast('备份已恢复');
+        }
+      } catch (err) {
+        showToast('这个文件不是有效的语桥备份，请选导出的 .json 文件');
+      } finally {
+        input.value = '';
+      }
+    };
+    reader.onerror = function () {
+      input.value = '';
+      showToast('读取文件失败，请重试');
+    };
+    reader.readAsText(file, 'UTF-8');
+  }
+
+  function normalizeCity(raw) {
+    return String(raw || '').trim().replace(/[省市]$/, '');
+  }
+
+  function normalizeDistrict(raw) {
+    return String(raw || '').trim().replace(/[区县市旗]$/, '');
+  }
+
+  function formatPlaceLabel(city, district) {
+    var c = (city || '').trim();
+    var d = (district || '').trim();
+    if (c && d) return c + '·' + d;
+    return c || d || '未填城市';
+  }
+
+  function wmoToLabel(code) {
+    if (code === 0) return '晴';
+    if (code <= 2) return '多云';
+    if (code === 3) return '阴';
+    if (code === 45 || code === 48) return '雾';
+    if (code >= 51 && code <= 57) return '毛毛雨';
+    if (code === 61 || code === 80) return '小雨';
+    if (code === 63 || code === 81) return '中雨';
+    if (code >= 65 && code <= 67 || code === 82) return '大雨';
+    if (code >= 71 && code <= 77 || code === 85 || code === 86) return '雪';
+    if (code >= 95) return '雷阵雨';
+    return '阴';
+  }
+
+  function loadWeatherCache() {
+    try {
+      return JSON.parse(localStorage.getItem(WEATHER_CACHE_KEY) || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveWeatherCache(cache) {
+    try {
+      localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(cache));
+    } catch (e) {}
+  }
+
+  function loadGeoCache() {
+    try {
+      return JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveGeoCache(cache) {
+    try {
+      localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(cache));
+    } catch (e) {}
+  }
+
+  function delayMs(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function fetchWithTimeout(url, options, timeoutMs) {
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
+    var opts = Object.assign({}, options || {});
+    if (controller) opts.signal = controller.signal;
+    return fetch(url, opts).finally(function () {
+      if (timer) clearTimeout(timer);
+    });
+  }
+
+  function geocodeDistrictNominatim(city, district) {
+    var q = district + (city ? ', ' + city : '');
+    function queryNominatim(withFeatureType) {
+      var url = 'https://nominatim.openstreetmap.org/search?q=' + encodeURIComponent(q) +
+        '&countrycodes=cn&format=json&limit=3' + (withFeatureType ? '&featuretype=settlement' : '');
+      return fetchWithTimeout(url, null, 4500)
+        .then(function (r) { return r.ok ? r.json() : []; })
+        .catch(function () { return []; });
+    }
+    return queryNominatim(true)
+      .then(function (list) {
+        if (Array.isArray(list) && list.length) return list;
+        return queryNominatim(false);
+      })
+      .then(function (list) {
+        if (!Array.isArray(list) || !list.length) return null;
+        var best = list[0];
+        var goodTypes = ['administrative', 'suburb', 'district', 'county', 'city', 'town'];
+        for (var i = 0; i < list.length; i++) {
+          var item = list[i];
+          if (item.class === 'boundary' || goodTypes.indexOf(item.type) !== -1) {
+            best = item;
+            break;
+          }
+        }
+        return { lat: Number(best.lat), lon: Number(best.lon), level: 'district', hitRemote: true };
+      })
+      .catch(function () { return null; });
+  }
+
+  function geocodeCityOpenMeteo(city) {
+    var trimmed = String(city || '').trim();
+    if (!trimmed) return Promise.resolve(null);
+    var stripped = normalizeCity(trimmed);
+    function query(name) {
+      var url = 'https://geocoding-api.open-meteo.com/v1/search?name=' +
+        encodeURIComponent(name) + '&count=1&language=zh&format=json';
+      return fetchWithTimeout(url, null, 4000)
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (data && Array.isArray(data.results) && data.results.length) {
+            return { lat: data.results[0].latitude, lon: data.results[0].longitude, level: 'city', hitRemote: false };
+          }
+          return null;
+        })
+        .catch(function () { return null; });
+    }
+    return query(trimmed).then(function (loc) {
+      if (!loc && stripped && stripped !== trimmed) return query(stripped);
+      return loc;
+    });
+  }
+
+  function resolveCoordinates(cityRaw, districtRaw) {
+    var city = String(cityRaw || '').trim();
+    var district = String(districtRaw || '').trim();
+    if (!city && !district) return Promise.resolve(null);
+
+    var cityKey = normalizeCity(city);
+    var distKey = normalizeDistrict(district);
+    var geoCache = loadGeoCache();
+    var exactKey = cityKey + '|' + distKey;
+    if (geoCache[exactKey]) {
+      return Promise.resolve({
+        lat: geoCache[exactKey].lat,
+        lon: geoCache[exactKey].lon,
+        level: geoCache[exactKey].level,
+        hitRemote: false
+      });
+    }
+
+    if (district) {
+      return geocodeDistrictNominatim(city, district).then(function (loc) {
+        if (loc) {
+          var latestGeo = loadGeoCache();
+          latestGeo[exactKey] = { lat: loc.lat, lon: loc.lon, level: 'district' };
+          saveGeoCache(latestGeo);
+          return loc;
+        }
+        if (!city) return null;
+        var cityOnlyKey = cityKey + '|';
+        if (geoCache[cityOnlyKey]) {
+          return { lat: geoCache[cityOnlyKey].lat, lon: geoCache[cityOnlyKey].lon, level: 'city', hitRemote: true };
+        }
+        return geocodeCityOpenMeteo(city).then(function (cityLoc) {
+          if (cityLoc) {
+            var latest = loadGeoCache();
+            latest[cityOnlyKey] = { lat: cityLoc.lat, lon: cityLoc.lon, level: 'city' };
+            saveGeoCache(latest);
+            cityLoc.hitRemote = true;
+          }
+          return cityLoc;
+        });
+      });
+    }
+
+    return geocodeCityOpenMeteo(city).then(function (cityLoc) {
+      if (cityLoc) {
+        var latest = loadGeoCache();
+        latest[exactKey] = { lat: cityLoc.lat, lon: cityLoc.lon, level: 'city' };
+        saveGeoCache(latest);
+      }
+      return cityLoc;
+    });
+  }
+
+  function fetchLocationWeather(cityRaw, districtRaw) {
+    var city = String(cityRaw || '').trim();
+    var district = String(districtRaw || '').trim();
+    if (!city && !district) return Promise.resolve(null);
+
+    var cacheKey = normalizeCity(city) + '|' + normalizeDistrict(district);
+    var cache = loadWeatherCache();
+    var cached = cache[cacheKey];
+    if (cached && (Date.now() - cached.ts < WEATHER_TTL_MS) && cached.data) {
+      return Promise.resolve(Object.assign({}, cached.data, { hitNominatim: false }));
+    }
+
+    return resolveCoordinates(city, district)
+      .then(function (loc) {
+        if (!loc) return null;
+        var wUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + loc.lat +
+          '&longitude=' + loc.lon + '&current=temperature_2m,weather_code&timezone=auto';
+        return fetchWithTimeout(wUrl, null, 4000)
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (wData) {
+            if (!wData || !wData.current) return null;
+            var temp = Math.round(wData.current.temperature_2m);
+            var desc = wmoToLabel(wData.current.weather_code);
+            var result = {
+              city: city,
+              district: district,
+              level: loc.level,
+              temp: temp,
+              desc: desc,
+              text: temp + '° ' + desc,
+              hitNominatim: !!loc.hitRemote
+            };
+            var latestCache = loadWeatherCache();
+            latestCache[cacheKey] = { ts: Date.now(), data: result };
+            saveWeatherCache(latestCache);
+            return result;
+          });
+      })
+      .catch(function () {
+        return null;
+      });
+  }
+
+  function getDualLocationWeather(myCity, myDistrict, herCity, herDistrict) {
+    var c1 = normalizeCity(myCity);
+    var c2 = normalizeCity(herCity);
+    var d1 = normalizeDistrict(myDistrict);
+    var d2 = normalizeDistrict(herDistrict);
+    var sameCity = !!(c1 && c1 === c2);
+    var sameDistrict = d1 === d2;
+
+    if (sameCity && sameDistrict) {
+      return fetchLocationWeather(myCity, myDistrict).then(function (w) {
+        return { myWeather: w, herWeather: w, sameCity: true, sameDistrict: true };
+      });
+    }
+
+    return fetchLocationWeather(myCity, myDistrict).then(function (myW) {
+      var needThrottle = myW && myW.hitNominatim && String(herDistrict || '').trim();
+      var waitP = needThrottle ? delayMs(1100) : Promise.resolve();
+      return waitP.then(function () {
+        return fetchLocationWeather(herCity, herDistrict).then(function (herW) {
+          return { myWeather: myW, herWeather: herW, sameCity: sameCity, sameDistrict: sameDistrict };
+        });
+      });
+    });
+  }
+
+  function formatContextLine(myCity, myDistrict, herCity, herDistrict, myWeather, herWeather) {
+    var timeLabel = getTimeContextLabel();
+    var c1 = normalizeCity(myCity);
+    var c2 = normalizeCity(herCity);
+    var d1 = normalizeDistrict(myDistrict);
+    var d2 = normalizeDistrict(herDistrict);
+    var sameCity = !!(c1 && c1 === c2);
+    var sameDistrict = d1 === d2;
+
+    if (sameCity && sameDistrict) {
+      var place = formatPlaceLabel(myCity, myDistrict);
+      return timeLabel + ' · ' + place + (myWeather ? ' ' + myWeather.text : '');
+    }
+
+    if (sameCity && !sameDistrict) {
+      var myDistLabel = (myDistrict || '').trim() || (myCity || '').trim() || '未填城市';
+      var herDistLabel = (herDistrict || '').trim() || (herCity || '').trim() || '未填城市';
+      return timeLabel + ' · 你：' + myDistLabel + (myWeather ? ' ' + myWeather.text : '') +
+        ' / 她：' + herDistLabel + (herWeather ? ' ' + herWeather.text : '');
+    }
+
+    var myLabel = formatPlaceLabel(myCity, myDistrict);
+    var herLabel = formatPlaceLabel(herCity, herDistrict);
+    return timeLabel + ' · 你：' + myLabel + (myWeather ? ' ' + myWeather.text : '') +
+      ' / 她：' + herLabel + (herWeather ? ' ' + herWeather.text : '');
+  }
+
+  function refreshWeatherForToday(expectedMatchId) {
+    var match = getActiveMatch();
+    if (!match || match.id !== expectedMatchId) return;
+    var myCity = (state.me.city || '').trim();
+    var myDistrict = (state.me.district || '').trim();
+    var herCity = (match.city || '').trim();
+    var herDistrict = (match.district || '').trim();
+    if (!myCity && !myDistrict && !herCity && !herDistrict) return;
+
+    getDualLocationWeather(myCity, myDistrict, herCity, herDistrict).then(function (w) {
+      var currentMatch = getActiveMatch();
+      if (!currentMatch || currentMatch.id !== expectedMatchId || currentTab !== 'today') return;
+      var metaEl = document.getElementById('today-context-meta');
+      if (metaEl) {
+        metaEl.textContent = formatContextLine(myCity, myDistrict, herCity, herDistrict, w.myWeather, w.herWeather);
+      }
+    });
+  }
+
+  function mapApiError(status, err) {
+    if (err && err.name === 'AbortError') return 'AI 响应超时，请稍后再点一次重试';
+    if (status === 401 || status === 403) return 'API Key 无效或无权限，请检查是否完整复制';
+    if (status === 402 || status === 429) return '接口余额不足或调用超限，请到服务商后台查看额度';
+    if (status === 404) return '接口地址或模型名不对，请核对服务商配置';
+    if (status && status >= 500) return '模型服务商暂时繁忙，请稍后再试';
+    if (status) return '请求失败（状态码 ' + status + '），请检查服务商配置';
+    return '网络连不上该接口，请检查网络或切换其他预设服务商';
+  }
+
+  function callChatCompletion(messages, options) {
+    var opts = options || {};
+    var baseUrl = (state.ai.baseUrl || '').trim().replace(/\/+$/, '');
+    var model = (state.ai.model || '').trim();
+    var apiKey = (state.ai.apiKey || '').trim();
+    var endpoint = /\/chat\/completions$/i.test(baseUrl) ? baseUrl : baseUrl + '/chat/completions';
+
+    var payload = {
+      model: model,
+      messages: messages,
+      temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.85
+    };
+    if (opts.maxTokens) payload.max_tokens = opts.maxTokens;
+
+    return fetchWithTimeout(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + apiKey
+      },
+      body: JSON.stringify(payload)
+    }, opts.timeoutMs || 45000).then(function (res) {
+      if (!res.ok) {
+        var e = new Error('HTTP ' + res.status);
+        e.httpStatus = res.status;
+        throw e;
+      }
+      return res.json();
+    }).then(function (data) {
+      var choice = data && data.choices && data.choices[0];
+      var content = choice && choice.message && choice.message.content;
+      if (!content) throw new Error('Empty AI content');
+      return content;
+    }).catch(function (err) {
+      var friendly = mapApiError(err.httpStatus, err);
+      throw new Error(friendly);
+    });
+  }
+
+  function stripEmojis(text) {
+    return String(text || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim();
+  }
+
+  function parseTopicsResponse(rawText) {
+    var cleaned = String(rawText || '').trim();
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+
+    var parsed = null;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch (e) {
+      var start = cleaned.indexOf('[');
+      var end = cleaned.lastIndexOf(']');
+      if (start !== -1 && end > start) {
+        parsed = JSON.parse(cleaned.slice(start, end + 1));
+      } else {
+        throw new Error('AI 返回格式没解析出来，请再点一次换一批');
+      }
+    }
+
+    var list = Array.isArray(parsed) ? parsed : (parsed && (parsed.topics || parsed.items || parsed.data));
+    if (!Array.isArray(list) || !list.length) {
+      throw new Error('AI 没有返回有效话题，请再点一次试试');
+    }
+
+    var results = [];
+    for (var i = 0; i < Math.min(list.length, 3); i++) {
+      var item = list[i] || {};
+      var opener = stripEmojis(item.opener || item.opening || item.message || '');
+      var followup = stripEmojis(item.followup || item.followUp || item.tip || '');
+      if (!opener) continue;
+      results.push({
+        id: uid('t'),
+        tag: TOPIC_TAGS[results.length] || stripEmojis(item.tag) || '轻松日常',
+        opener: opener,
+        followup: followup || '顺着她回的内容追问一个小细节，先别急着换话题',
+        talked: false
+      });
+    }
+
+    if (!results.length) {
+      throw new Error('AI 返回内容为空，请再试一次');
+    }
+    return results;
+  }
+
+  function buildTopicMessages(match, weatherInfo) {
+    var recentNotes = (match.notes || []).slice(0, 10);
+    var notesText = recentNotes.length
+      ? recentNotes.map(function (n) { return '- [' + n.date + '] ' + n.text; }).join('\n')
+      : '暂无近期随手记';
+
+    var avoidMap = {};
+    var avoidList = [];
+    var hist = (match.history || []).slice(0, 15);
+    for (var i = 0; i < hist.length; i++) {
+      if (hist[i].opener && !avoidMap[hist[i].opener]) {
+        avoidMap[hist[i].opener] = true;
+        avoidList.push(hist[i].opener);
+      }
+    }
+    var curTopics = match.todayTopics || [];
+    for (var j = 0; j < curTopics.length; j++) {
+      if (curTopics[j].opener && !avoidMap[curTopics[j].opener]) {
+        avoidMap[curTopics[j].opener] = true;
+        avoidList.push(curTopics[j].opener);
+      }
+    }
+    var avoidHistoryText = avoidList.length ? avoidList.map(function (s) { return '- ' + s; }).join('\n') : '暂无';
+
+    var paceRule = '正常互动：自然口语开场，带一点轻松分享欲。';
+    if (match.pace === '慢热简短') {
+      paceRule = '慢热简短：降低对方回复压力，优先给轻松分享自己见闻或低压力二选一，不要连环追问。';
+    } else if (match.pace === '健谈爱分享') {
+      paceRule = '健谈爱分享：可以抛有画面感的小问题或邀请她分享观点/日常细节。';
+    }
+
+    var myPlace = formatPlaceLabel(state.me.city, state.me.district);
+    var herPlace = formatPlaceLabel(match.city, match.district);
+
+    var weatherDesc = '未知';
+    if (weatherInfo) {
+      if (weatherInfo.sameCity && weatherInfo.sameDistrict) {
+        weatherDesc = '双方同区域（' + myPlace + '）：' + (weatherInfo.myWeather ? weatherInfo.myWeather.text : '未获取到');
+      } else if (weatherInfo.sameCity) {
+        weatherDesc = '同城不同区——你（' + myPlace + '）：' + (weatherInfo.myWeather ? weatherInfo.myWeather.text : '未获取到') +
+          '；她（' + herPlace + '）：' + (weatherInfo.herWeather ? weatherInfo.herWeather.text : '未获取到');
+      } else {
+        weatherDesc = '异地——你（' + myPlace + '）：' + (weatherInfo.myWeather ? weatherInfo.myWeather.text : '未获取到') +
+          '；她（' + herPlace + '）：' + (weatherInfo.herWeather ? weatherInfo.herWeather.text : '未获取到');
+      }
+    }
+
+    var sysPrompt =
+      '你帮用户给相亲对象发微信开场白。写作遵循“说人话”原则：保事实不编造、去表演腔、去套话和空洞铺垫、去排比和书面腔、去大厂和情感博主黑话，直接写真人微信里随手发的一两句短话。\n' +
+      '必须遵守：\n' +
+      '1. 字数与口语：每条 opener 控制在 12-32 字，直接切入主题，像熟人微信随口一说，不要 Emoji。\n' +
+      '2. 禁用 AI 味伪转场与模板词：严禁出现“对了”“突然想起”“刚刚想到”“话说”“顺便”“听说”“看你之前说”“不知道你”“最近忙不忙”“辛苦啦”“注意保暖”“感觉挺有意思的”“不可否认”“值得一提的是”等开头和客套话。\n' +
+      '3. 单一自然切入点：每条只抓 1 个切入点（一条近期随手记、或当下天气时段、或一个共同兴趣），严禁把天气、她的兴趣、我的资料硬缝进同一句话；禁止查户口式连环提问；必须避开她的避雷点，并注意近期随手记的日期先后（几天前提过的事可自然问后续）。\n' +
+      '4. 风格参考：\n' +
+      '   - 反例（禁写）：对了，突然想起你上周说想看胶片摄影展，不知道你周末去了没有呀？最近降温记得注意保暖哦。\n' +
+      '   - 正例（照写）：城西那个胶片展你去了吗，看网上说周末排队挺久\n' +
+      '5. 适配她的回应节奏：' + paceRule + '\n' +
+      '6. followup（15-35 字）用大白话直接说“她回什么就怎么接”，禁用“展现同理心”“自然拉近距离”等说教腔。\n' +
+      '7. 只输出纯 JSON 数组，不要 Markdown 代码块、不要多余解释。固定返回 3 条对象，tag 依次为 "轻松日常"、"兴趣深聊"、"推进关系"，每条字段为 {"tag": "...", "opener": "直接发微信的开场白", "followup": "接话建议"}。';
+
+    var userPrompt =
+      '【当前时刻】' + formatFullDate() + ' ' + getTimeContextLabel() + '\n' +
+      '【当下场景】' + (selectedScene || '不限场景，贴合当前时段') + '\n' +
+      '【双方所在区域天气】' + weatherDesc + '\n\n' +
+      '【我的小档案】\n' +
+      '- 地区：' + myPlace + '\n' +
+      '- 职业：' + (state.me.job || '未填') + '\n' +
+      '- 兴趣：' + (state.me.interests || '未填') + '\n' +
+      '- 说话语气：' + (state.me.tone || '随和接地气') + '\n\n' +
+      '【对方档案】\n' +
+      '- 称呼：' + (match.name || '对方') + '\n' +
+      '- 地区：' + herPlace + '\n' +
+      '- 关系阶段：' + (match.stage || '初识破冰') + '\n' +
+      '- 回应节奏：' + (match.pace || '正常互动') + '\n' +
+      '- 兴趣与性格：' + (match.traits || '未填') + '\n' +
+      '- 避雷点：' + (match.avoid || '无') + '\n\n' +
+      '【最近随手记（最多10条，按时间倒序）】\n' + notesText + '\n\n' +
+      '【已聊过或刚看过的开场白（本次务必换角度、勿重复）】\n' + avoidHistoryText;
+
+    return [
+      { role: 'system', content: sysPrompt },
+      { role: 'user', content: userPrompt }
+    ];
+  }
+
+  function archiveTalkedTopics(match) {
+    if (!match) return;
+    if (!Array.isArray(match.history)) match.history = [];
+    var seen = {};
+    for (var i = 0; i < match.history.length; i++) {
+      if (match.history[i].opener) seen[match.history[i].opener] = true;
+    }
+    var list = match.todayTopics || [];
+    for (var j = list.length - 1; j >= 0; j--) {
+      var t = list[j];
+      if (t.talked && t.opener && !seen[t.opener]) {
+        seen[t.opener] = true;
+        match.history.unshift({
+          id: t.id || uid('h'),
+          date: formatShortDate(new Date()),
+          ts: Date.now(),
+          tag: t.tag,
+          opener: t.opener,
+          followup: t.followup
+        });
+      }
+    }
+  }
+
+  function setGenerateLoading(loading) {
+    isGenerating = loading;
+    var btn = document.getElementById('generate-topics-btn');
+    var label = document.getElementById('generate-btn-label');
+    var icon = btn ? btn.querySelector('svg') : null;
+    var container = document.getElementById('topics-container');
+    if (btn) btn.disabled = loading;
+    if (icon) icon.classList.toggle('is-spinning', loading);
+    if (container) container.classList.toggle('topics-loading', loading);
+    if (loading && label) {
+      label.textContent = '生成中…';
+    } else if (label) {
+      var m = getActiveMatch();
+      var hasToday = m && (m.todayTopics || []).length > 0 && m.todayDate === getTodayIsoDate();
+      label.textContent = hasToday ? '换一批话题' : '生成今日话题';
+    }
+  }
+
+  function generateTopicsForActiveMatch() {
+    if (isGenerating) return;
+    var match = getActiveMatch();
+    if (!match) {
+      createNewMatchAndOpen();
+      return;
+    }
+    if (!(state.ai.apiKey || '').trim()) {
+      switchTab('settings');
+      var keyInput = document.getElementById('ai-apikey');
+      if (keyInput) keyInput.focus();
+      showToast('先填好 API Key，就能回首页一键生成话题');
+      return;
+    }
+    if (state.ai.provider === 'custom' && (!(state.ai.baseUrl || '').trim() || !(state.ai.model || '').trim())) {
+      switchTab('settings');
+      showToast('请先补全自定义接口地址和模型名称');
+      return;
+    }
+
+    var targetMatchId = match.id;
+    setGenerateLoading(true);
+
+    getDualLocationWeather(state.me.city, state.me.district, match.city, match.district)
+      .then(function (weatherInfo) {
+        var metaEl = document.getElementById('today-context-meta');
+        if (metaEl && currentTab === 'today') {
+          metaEl.textContent = formatContextLine(state.me.city, state.me.district, match.city, match.district, weatherInfo.myWeather, weatherInfo.herWeather);
+        }
+        var messages = buildTopicMessages(match, weatherInfo);
+        return callChatCompletion(messages, { temperature: 0.85, timeoutMs: 45000 });
+      })
+      .then(function (rawText) {
+        var newTopics = parseTopicsResponse(rawText);
+        var currentMatch = null;
+        for (var i = 0; i < state.matches.length; i++) {
+          if (state.matches[i].id === targetMatchId) {
+            currentMatch = state.matches[i];
+            break;
+          }
+        }
+        if (!currentMatch) return;
+        archiveTalkedTopics(currentMatch);
+        currentMatch.todayTopics = newTopics;
+        currentMatch.todayDate = getTodayIsoDate();
+        saveState();
+        if (currentTab === 'today') renderToday();
+        showToast('已生成 3 个新话题');
+      })
+      .catch(function (err) {
+        showToast(err && err.message ? err.message : '生成失败，请稍后重试');
+      })
+      .finally(function () {
+        setGenerateLoading(false);
+      });
+  }
+
+  function testAiConnection() {
+    if (isTestingAi) return;
+    if (!(state.ai.apiKey || '').trim()) {
+      showToast('请先填写 API Key 再测试连接');
+      var keyInput = document.getElementById('ai-apikey');
+      if (keyInput) keyInput.focus();
+      return;
+    }
+    if (state.ai.provider === 'custom' && (!(state.ai.baseUrl || '').trim() || !(state.ai.model || '').trim())) {
+      showToast('自定义模式请填好接口地址和模型名称');
+      return;
+    }
+
+    var btn = document.getElementById('test-ai-btn');
+    isTestingAi = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '测试中…';
+    }
+
+    callChatCompletion([{ role: 'user', content: '回复OK' }], { maxTokens: 10, temperature: 0, timeoutMs: 15000 })
+      .then(function () {
+        showToast('连接成功，可以回首页生成今日话题了');
+      })
+      .catch(function (err) {
+        showToast(err && err.message ? err.message : '连接失败，请核对配置');
+      })
+      .finally(function () {
+        isTestingAi = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '测试连接';
+        }
+      });
+  }
+
+  function createNewMatchAndOpen() {
+    var newMatch = {
+      id: uid('match'),
+      name: '新对象',
+      city: '',
+      district: '',
+      stage: '初识破冰',
+      pace: '正常互动',
+      traits: '',
+      avoid: '',
+      notes: [],
+      todayTopics: [],
+      history: []
+    };
+    state.matches.unshift(newMatch);
+    state.activeMatchId = newMatch.id;
+    saveState();
+    closeMatchSheet();
+    switchTab('matches');
+    var nameInput = document.getElementById('match-name-input');
+    if (nameInput) {
+      nameInput.focus();
+      nameInput.select();
+    }
+  }
+
+  function openMatchSheet() {
+    var listEl = document.getElementById('sheet-match-list');
+    var active = getActiveMatch();
+    if (!state.matches.length) {
+      listEl.innerHTML = '<p class="empty-box__text">暂无对象档案</p>';
+    } else {
+      listEl.innerHTML = state.matches.map(function (m) {
+        var sel = active && m.id === active.id ? ' is-selected' : '';
+        var placeTxt = m.city ? (m.district ? m.city + '·' + m.district : m.city) : (m.district || '');
+        var sub = (m.stage || '初识破冰') + (placeTxt ? ' · ' + placeTxt : '') + ' · ' + m.notes.length + ' 条近况';
+        return (
+          '<button class="sheet-option' + sel + '" type="button" data-sheet-match="' + escapeHtml(m.id) + '">' +
+            '<span class="sheet-option__main">' +
+              '<span class="sheet-option__name">' + escapeHtml(m.name || '未命名对象') + '</span>' +
+              '<span class="sheet-option__sub">' + escapeHtml(sub) + '</span>' +
+            '</span>' +
+            (sel ? '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>' : '') +
+          '</button>'
+        );
+      }).join('');
+    }
+    document.getElementById('match-sheet-backdrop').classList.add('is-open');
+  }
+
+  function closeMatchSheet() {
+    document.getElementById('match-sheet-backdrop').classList.remove('is-open');
+  }
+
+  function bindEvents() {
+    // Bottom navigation
+    var navBtns = document.querySelectorAll('.nav-item');
+    for (var i = 0; i < navBtns.length; i++) {
+      navBtns[i].addEventListener('click', function () {
+        switchTab(this.getAttribute('data-tab'));
+      });
+    }
+
+    // Today view actions
+    document.getElementById('today-match-btn').addEventListener('click', openMatchSheet);
+    document.getElementById('goto-match-btn').addEventListener('click', function () {
+      switchTab('matches');
+    });
+
+    document.getElementById('scene-pills').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-scene]');
+      if (!btn) return;
+      var scene = btn.getAttribute('data-scene');
+      selectedScene = selectedScene === scene ? '' : scene;
+      renderToday();
+    });
+
+    document.getElementById('topics-container').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      var match = getActiveMatch();
+      if (!match) return;
+      var topicId = btn.getAttribute('data-topic-id');
+      var action = btn.getAttribute('data-action');
+      var topic = null;
+      for (var k = 0; k < match.todayTopics.length; k++) {
+        if (match.todayTopics[k].id === topicId) {
+          topic = match.todayTopics[k];
+          break;
+        }
+      }
+      if (!topic) return;
+
+      if (action === 'copy') {
+        copyText(topic.opener);
+      } else if (action === 'talked') {
+        topic.talked = !topic.talked;
+        saveState();
+        renderToday();
+        showToast(topic.talked ? '已标为聊过，后续生成会自动避开' : '已取消“已聊过”标记');
+      }
+    });
+
+    document.getElementById('generate-topics-btn').addEventListener('click', generateTopicsForActiveMatch);
+
+    // Sheet modal
+    document.getElementById('close-sheet-btn').addEventListener('click', closeMatchSheet);
+    document.getElementById('match-sheet-backdrop').addEventListener('click', function (e) {
+      if (e.target === this) closeMatchSheet();
+    });
+    document.getElementById('sheet-new-match-btn').addEventListener('click', createNewMatchAndOpen);
+    document.getElementById('sheet-match-list').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-sheet-match]');
+      if (!btn) return;
+      state.activeMatchId = btn.getAttribute('data-sheet-match');
+      saveState();
+      closeMatchSheet();
+      renderToday();
+    });
+
+    // Matches view delegation
+    document.getElementById('match-switcher-pills').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-match-id]');
+      if (!btn) return;
+      state.activeMatchId = btn.getAttribute('data-match-id');
+      saveState();
+      renderMatches();
+    });
+
+    document.getElementById('add-match-btn').addEventListener('click', createNewMatchAndOpen);
+
+    var matchesBody = document.getElementById('matches-body');
+    matchesBody.addEventListener('input', function (e) {
+      var field = e.target.getAttribute('data-match-field');
+      if (!field) return;
+      var match = getActiveMatch();
+      if (!match) return;
+      match[field] = e.target.value;
+      saveState();
+      if (field === 'name') {
+        var pill = document.querySelector('#match-switcher-pills [data-match-id="' + match.id + '"]');
+        if (pill) pill.textContent = match.name || '未命名';
+      }
+    });
+
+    matchesBody.addEventListener('click', function (e) {
+      var match = getActiveMatch();
+      if (!match) return;
+
+      var pillBtn = e.target.closest('[data-field]');
+      if (pillBtn) {
+        var f = pillBtn.getAttribute('data-field');
+        match[f] = pillBtn.getAttribute('data-val');
+        saveState();
+        renderMatches();
+        return;
+      }
+
+      if (e.target.closest('#add-note-btn')) {
+        var noteInput = document.getElementById('new-note-input');
+        var text = (noteInput.value || '').trim();
+        if (!text) {
+          showToast('先写一句她的近况再点“记一笔”');
+          noteInput.focus();
+          return;
+        }
+        match.notes.unshift({
+          id: uid('note'),
+          date: formatShortDate(new Date()),
+          ts: Date.now(),
+          text: text
+        });
+        saveState();
+        renderMatches();
+        showToast('已记一笔，生成话题时会自动参考');
+        return;
+      }
+
+      var delNoteBtn = e.target.closest('[data-delete-note]');
+      if (delNoteBtn) {
+        var noteId = delNoteBtn.getAttribute('data-delete-note');
+        match.notes = match.notes.filter(function (n) { return n.id !== noteId; });
+        saveState();
+        renderMatches();
+        showToast('已删除这条近况');
+        return;
+      }
+
+      if (e.target.closest('#delete-match-btn')) {
+        var label = match.name || '这位对象';
+        if (!window.confirm('确定删除「' + label + '」的档案和近况记录吗？删除后无法恢复。')) return;
+        state.matches = state.matches.filter(function (m) { return m.id !== match.id; });
+        state.activeMatchId = state.matches.length ? state.matches[0].id : '';
+        saveState();
+        renderMatches();
+        showToast('已删除对象档案');
+      }
+    });
+
+    // Settings view
+    var meFields = [
+      { id: 'me-city', key: 'city' },
+      { id: 'me-district', key: 'district' },
+      { id: 'me-job', key: 'job' },
+      { id: 'me-interests', key: 'interests' }
+    ];
+    for (var mIdx = 0; mIdx < meFields.length; mIdx++) {
+      (function (item) {
+        document.getElementById(item.id).addEventListener('input', function () {
+          state.me[item.key] = this.value;
+          saveState();
+        });
+      })(meFields[mIdx]);
+    }
+
+    document.getElementById('me-tone-pills').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-me-tone]');
+      if (!btn) return;
+      state.me.tone = btn.getAttribute('data-me-tone');
+      saveState();
+      renderSettings();
+    });
+
+    document.getElementById('ai-provider-pills').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-ai-provider]');
+      if (!btn) return;
+      var pid = btn.getAttribute('data-ai-provider');
+      state.ai.provider = pid;
+      for (var pIdx = 0; pIdx < PROVIDERS.length; pIdx++) {
+        if (PROVIDERS[pIdx].id === pid && pid !== 'custom') {
+          state.ai.baseUrl = PROVIDERS[pIdx].baseUrl;
+          state.ai.model = PROVIDERS[pIdx].model;
+          break;
+        }
+      }
+      saveState();
+      renderSettings();
+    });
+
+    document.getElementById('ai-baseurl').addEventListener('input', function () {
+      state.ai.baseUrl = this.value;
+      saveState();
+    });
+    document.getElementById('ai-model').addEventListener('input', function () {
+      state.ai.model = this.value;
+      saveState();
+    });
+    document.getElementById('ai-apikey').addEventListener('input', function () {
+      state.ai.apiKey = this.value;
+      saveState();
+    });
+
+    document.getElementById('toggle-key-btn').addEventListener('click', function () {
+      var input = document.getElementById('ai-apikey');
+      input.type = input.type === 'password' ? 'text' : 'password';
+    });
+
+    document.getElementById('test-ai-btn').addEventListener('click', testAiConnection);
+    document.getElementById('history-row-btn').addEventListener('click', openHistorySheet);
+    document.getElementById('close-history-btn').addEventListener('click', closeHistorySheet);
+    document.getElementById('history-sheet-backdrop').addEventListener('click', function (e) {
+      if (e.target === this) closeHistorySheet();
+    });
+    document.getElementById('history-filter-pills').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-history-filter]');
+      if (!btn) return;
+      historyFilterMatchId = btn.getAttribute('data-history-filter');
+      renderHistorySheet();
+    });
+    document.getElementById('history-list').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-history-action]');
+      if (!btn) return;
+      var action = btn.getAttribute('data-history-action');
+      var matchId = btn.getAttribute('data-history-match');
+      var opener = btn.getAttribute('data-history-opener');
+      if (action === 'copy') {
+        copyText(opener);
+      } else if (action === 'delete') {
+        deleteHistoryItem(matchId, opener);
+      }
+    });
+    document.getElementById('export-backup-btn').addEventListener('click', exportBackup);
+    document.getElementById('import-backup-btn').addEventListener('click', function () {
+      var fileInput = document.getElementById('import-backup-file');
+      if (fileInput) fileInput.click();
+    });
+    document.getElementById('import-backup-file').addEventListener('change', handleImportFileChange);
+
+    // 单行横滑输入框禁止换行，粘贴带换行文本时自动压成单行
+    document.addEventListener('keydown', function (e) {
+      var target = e.target;
+      if (target && target.classList && target.classList.contains('input--scroll') && e.key === 'Enter') {
+        e.preventDefault();
+        target.blur();
+      }
+    });
+
+    document.addEventListener('input', function (e) {
+      var target = e.target;
+      if (!target || !target.classList || !target.classList.contains('input--scroll')) return;
+      if (/[\r\n]/.test(target.value)) {
+        var pos = target.selectionStart;
+        var rep = (target.id === 'ai-baseurl' || target.id === 'ai-model') ? '' : ' ';
+        var cleaned = target.value.replace(/[\r\n]+/g, rep);
+        var diff = target.value.length - cleaned.length;
+        target.value = cleaned;
+        if (typeof pos === 'number') {
+          var nextPos = Math.max(0, pos - diff);
+          try { target.setSelectionRange(nextPos, nextPos); } catch (err) {}
+        }
+      }
+    }, true);
+
+    // API Key 框保留 <input> 密码遮罩，额外补充手指横滑查看支持
+    var apiKeyInput = document.getElementById('ai-apikey');
+    if (apiKeyInput) {
+      var keyTouch = { active: false, startX: 0, startY: 0, scrollLeft: 0 };
+      apiKeyInput.addEventListener('touchstart', function (e) {
+        if (!e.touches || e.touches.length !== 1) return;
+        keyTouch.active = true;
+        keyTouch.startX = e.touches[0].clientX;
+        keyTouch.startY = e.touches[0].clientY;
+        keyTouch.scrollLeft = apiKeyInput.scrollLeft;
+      }, { passive: true });
+      apiKeyInput.addEventListener('touchmove', function (e) {
+        if (!keyTouch.active || !e.touches || e.touches.length !== 1) return;
+        if (apiKeyInput.scrollWidth <= apiKeyInput.clientWidth) return;
+        var dx = keyTouch.startX - e.touches[0].clientX;
+        var dy = keyTouch.startY - e.touches[0].clientY;
+        if (Math.abs(dx) > Math.abs(dy)) {
+          apiKeyInput.scrollLeft = keyTouch.scrollLeft + dx;
+          e.preventDefault();
+        }
+      }, { passive: false });
+      apiKeyInput.addEventListener('touchend', function () {
+        keyTouch.active = false;
+      }, { passive: true });
+    }
+  }
+
+  function registerServiceWorker() {
+    if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('./sw.js').catch(function () {});
+      });
+    }
+  }
+
+  bindEvents();
+  renderToday();
+  registerServiceWorker();
+})();

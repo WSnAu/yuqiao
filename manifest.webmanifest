@@ -1,0 +1,24 @@
+{
+  "name": "语桥 - 每日相亲话题助手",
+  "short_name": "语桥",
+  "description": "结合双方档案、近期动态与天气，每日生成自然微信开场白与延伸追问。",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F6F6F4",
+  "theme_color": "#2E6F68",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
