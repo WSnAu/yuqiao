@@ -22,6 +22,8 @@
   var currentTab = 'today';
   var selectedScene = '刚下班';
   var historyFilterMatchId = 'all';
+  var notesExpanded = false;
+  var editingNoteId = null;
   var toastTimer = null;
   var isGenerating = false;
   var isTestingAi = false;
@@ -339,19 +341,45 @@
     }).join('');
 
     var notesHtml = match.notes.length
-      ? '<div class="note-list">' + match.notes.map(function (n) {
-          return (
-            '<div class="note-row" data-note-id="' + escapeHtml(n.id) + '">' +
-              '<div class="note-row__body">' +
-                '<span class="note-date">' + escapeHtml(n.date) + '</span>' +
-                '<p class="note-row__text">' + escapeHtml(n.text) + '</p>' +
-              '</div>' +
-              '<button class="icon-btn" type="button" data-delete-note="' + escapeHtml(n.id) + '" aria-label="删除这条近况">' +
-                '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
-              '</button>' +
-            '</div>'
-          );
-        }).join('') + '</div>'
+      ? '<div class="note-list">' +
+          '<button id="toggle-notes-btn" class="note-list__toggle' + (notesExpanded ? ' is-expanded' : '') + '" type="button" aria-expanded="' + (notesExpanded ? 'true' : 'false') + '">' +
+            '<span>已记近况 · ' + match.notes.length + ' 条</span>' +
+            '<span class="note-list__toggle-right">' +
+              '<span>' + (notesExpanded ? '收起' : '展开') + '</span>' +
+              '<svg class="icon icon--sm note-list__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>' +
+            '</span>' +
+          '</button>' +
+          (notesExpanded ? match.notes.map(function (n) {
+            if (editingNoteId === n.id) {
+              return (
+                '<div class="note-row note-row--editing" data-note-id="' + escapeHtml(n.id) + '">' +
+                  '<span class="note-date">' + escapeHtml(n.date) + '</span>' +
+                  '<textarea class="textarea" data-edit-note-input="' + escapeHtml(n.id) + '">' + escapeHtml(n.text) + '</textarea>' +
+                  '<div class="note-edit__actions">' +
+                    '<button class="btn btn--secondary" type="button" data-cancel-edit-note="' + escapeHtml(n.id) + '">取消</button>' +
+                    '<button class="btn btn--primary" type="button" data-save-edit-note="' + escapeHtml(n.id) + '">保存</button>' +
+                  '</div>' +
+                '</div>'
+              );
+            }
+            return (
+              '<div class="note-row" data-note-id="' + escapeHtml(n.id) + '">' +
+                '<div class="note-row__body">' +
+                  '<span class="note-date">' + escapeHtml(n.date) + '</span>' +
+                  '<p class="note-row__text">' + escapeHtml(n.text) + '</p>' +
+                '</div>' +
+                '<div class="note-row__actions">' +
+                  '<button class="icon-btn icon-btn--edit" type="button" data-edit-note="' + escapeHtml(n.id) + '" aria-label="编辑这条近况">' +
+                    '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>' +
+                  '</button>' +
+                  '<button class="icon-btn" type="button" data-delete-note="' + escapeHtml(n.id) + '" aria-label="删除这条近况">' +
+                    '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+                  '</button>' +
+                '</div>' +
+              '</div>'
+            );
+          }).join('') : '') +
+        '</div>'
       : '<div class="empty-box"><p class="empty-box__text">还没有近况记录，随手记一句她的朋友圈或微信聊天内容，话题会更贴近你们。</p></div>';
 
     bodyEl.innerHTML =
@@ -1333,6 +1361,8 @@
     };
     state.matches.unshift(newMatch);
     state.activeMatchId = newMatch.id;
+    notesExpanded = false;
+    editingNoteId = null;
     saveState();
     closeMatchSheet();
     switchTab('matches');
@@ -1432,6 +1462,8 @@
       var btn = e.target.closest('[data-sheet-match]');
       if (!btn) return;
       state.activeMatchId = btn.getAttribute('data-sheet-match');
+      notesExpanded = false;
+      editingNoteId = null;
       saveState();
       closeMatchSheet();
       renderToday();
@@ -1442,6 +1474,8 @@
       var btn = e.target.closest('[data-match-id]');
       if (!btn) return;
       state.activeMatchId = btn.getAttribute('data-match-id');
+      notesExpanded = false;
+      editingNoteId = null;
       saveState();
       renderMatches();
     });
@@ -1495,10 +1529,62 @@
         return;
       }
 
+      if (e.target.closest('#toggle-notes-btn')) {
+        notesExpanded = !notesExpanded;
+        if (!notesExpanded) editingNoteId = null;
+        renderMatches();
+        return;
+      }
+
+      var editNoteBtn = e.target.closest('[data-edit-note]');
+      if (editNoteBtn) {
+        var targetNoteId = editNoteBtn.getAttribute('data-edit-note');
+        editingNoteId = targetNoteId;
+        renderMatches();
+        var editInput = matchesBody.querySelector('[data-edit-note-input="' + targetNoteId + '"]');
+        if (editInput) {
+          editInput.focus();
+          var len = editInput.value.length;
+          try { editInput.setSelectionRange(len, len); } catch (err) {}
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-cancel-edit-note]')) {
+        editingNoteId = null;
+        renderMatches();
+        return;
+      }
+
+      var saveEditBtn = e.target.closest('[data-save-edit-note]');
+      if (saveEditBtn) {
+        var saveNoteId = saveEditBtn.getAttribute('data-save-edit-note');
+        var saveInput = matchesBody.querySelector('[data-edit-note-input="' + saveNoteId + '"]');
+        var newText = saveInput ? (saveInput.value || '').trim() : '';
+        if (!newText) {
+          showToast('内容不能为空，如需移除请点删除');
+          if (saveInput) saveInput.focus();
+          return;
+        }
+        for (var nIdx = 0; nIdx < match.notes.length; nIdx++) {
+          if (match.notes[nIdx].id === saveNoteId) {
+            match.notes[nIdx].text = newText;
+            break;
+          }
+        }
+        editingNoteId = null;
+        saveState();
+        renderMatches();
+        showToast('已保存修改');
+        return;
+      }
+
       var delNoteBtn = e.target.closest('[data-delete-note]');
       if (delNoteBtn) {
         var noteId = delNoteBtn.getAttribute('data-delete-note');
         match.notes = match.notes.filter(function (n) { return n.id !== noteId; });
+        if (editingNoteId === noteId) editingNoteId = null;
+        if (!match.notes.length) notesExpanded = false;
         saveState();
         renderMatches();
         showToast('已删除这条近况');
@@ -1510,6 +1596,8 @@
         if (!window.confirm('确定删除「' + label + '」的档案和近况记录吗？删除后无法恢复。')) return;
         state.matches = state.matches.filter(function (m) { return m.id !== match.id; });
         state.activeMatchId = state.matches.length ? state.matches[0].id : '';
+        notesExpanded = false;
+        editingNoteId = null;
         saveState();
         renderMatches();
         showToast('已删除对象档案');
