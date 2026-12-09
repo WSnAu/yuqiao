@@ -278,28 +278,29 @@
       return;
     }
 
-    container.innerHTML = topics.map(function (t) {
+    container.innerHTML = topics.map(function (t, idx) {
       var talkedCls = t.talked ? ' is-talked' : '';
       var doneCls = t.talked ? ' is-done' : '';
       var badge = t.talked ? '<span class="talked-badge">已聊过</span>' : '';
       var talkBtnLabel = t.talked ? '已聊过' : '标为已聊';
+      var indexLabel = String(idx + 1).padStart(2, '0') + ' · ' + t.tag;
       return (
-        '<article class="card' + talkedCls + '" data-topic-id="' + escapeHtml(t.id) + '">' +
-          '<div class="topic-card__head">' +
-            '<span class="topic-tag">' + escapeHtml(t.tag) + '</span>' +
+        '<article class="topic-item' + talkedCls + '" data-topic-id="' + escapeHtml(t.id) + '">' +
+          '<div class="topic-item__head">' +
+            '<span class="topic-index">' + escapeHtml(indexLabel) + '</span>' +
             badge +
           '</div>' +
-          '<p class="topic-card__opener">' + escapeHtml(t.opener) + '</p>' +
-          '<div class="followup-box">' +
-            '<span class="followup-box__label">接话延伸</span>' +
-            '<p class="followup-box__text">' + escapeHtml(t.followup) + '</p>' +
+          '<p class="topic-item__opener">' + escapeHtml(t.opener) + '</p>' +
+          '<div class="followup-quote">' +
+            '<span class="followup-quote__label">接话延伸</span>' +
+            '<p class="followup-quote__text">' + escapeHtml(t.followup) + '</p>' +
           '</div>' +
-          '<div class="card-actions">' +
-            '<button class="btn btn--secondary" type="button" data-action="copy" data-topic-id="' + escapeHtml(t.id) + '">' +
+          '<div class="topic-actions">' +
+            '<button class="action-link" type="button" data-action="copy" data-topic-id="' + escapeHtml(t.id) + '">' +
               '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
-              '<span>复制开场白</span>' +
+              '<span>复制</span>' +
             '</button>' +
-            '<button class="btn btn--secondary' + doneCls + '" type="button" data-action="talked" data-topic-id="' + escapeHtml(t.id) + '">' +
+            '<button class="action-link' + doneCls + '" type="button" data-action="talked" data-topic-id="' + escapeHtml(t.id) + '">' +
               '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>' +
               '<span>' + talkBtnLabel + '</span>' +
             '</button>' +
@@ -383,7 +384,7 @@
       : '<div class="empty-box"><p class="empty-box__text">还没有近况记录，随手记一句她的朋友圈或微信聊天内容，话题会更贴近你们。</p></div>';
 
     bodyEl.innerHTML =
-      '<section class="card">' +
+      '<section class="profile-form">' +
         '<label class="field">' +
           '<span class="field__label">称呼</span>' +
           '<textarea id="match-name-input" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="name" placeholder="如：林小姐">' + escapeHtml(match.name) + '</textarea>' +
@@ -400,7 +401,7 @@
         '</div>' +
         '<div class="field">' +
           '<span class="field__label">关系阶段</span>' +
-          '<div class="pill-wrap">' + stagePills + '</div>' +
+          '<div class="pill-wrap pill-wrap--tight">' + stagePills + '</div>' +
         '</div>' +
         '<div class="field">' +
           '<span class="field__label">对方回应节奏</span>' +
@@ -414,23 +415,27 @@
           '<span class="field__label">避雷点</span>' +
           '<textarea class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="avoid" placeholder="如：不爱聊加班和催婚">' + escapeHtml(match.avoid) + '</textarea>' +
         '</label>' +
-        '<div class="card__footer-row">' +
+        '<div class="form-footer-row">' +
           '<button id="delete-match-btn" class="danger-link" type="button">删除对象</button>' +
         '</div>' +
       '</section>' +
 
-      '<div class="section-head">' +
-        '<h2 class="section-head__title">近况随手记</h2>' +
-      '</div>' +
+      '<div class="section-divider"></div>' +
 
-      '<section class="card">' +
-        '<textarea id="new-note-input" class="textarea" placeholder="记一句她的近况，或直接粘贴微信聊天片段…"></textarea>' +
-        '<div class="note-capture__footer">' +
-          '<button id="add-note-btn" class="btn btn--primary btn--compact" type="button">记一笔</button>' +
+      '<section class="notes-section">' +
+        '<div class="section-head section-head--ruled">' +
+          '<h2 class="section-head__title">近况随手记</h2>' +
         '</div>' +
-      '</section>' +
 
-      notesHtml;
+        '<div class="note-compose">' +
+          '<textarea id="new-note-input" class="textarea textarea--open" placeholder="记一句她的近况，或直接粘贴微信聊天片段…"></textarea>' +
+          '<div class="note-capture__footer">' +
+            '<button id="add-note-btn" class="btn btn--primary btn--compact" type="button">记一笔</button>' +
+          '</div>' +
+        '</div>' +
+
+        notesHtml +
+      '</section>';
   }
 
   function renderSettings() {

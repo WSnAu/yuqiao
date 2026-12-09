@@ -6,8 +6,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="语桥">
-  <meta name="theme-color" content="#F6F6F4" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#141514" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#FAF9F6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
   <title>语桥</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -29,14 +29,16 @@
         </button>
       </header>
 
-      <div class="page-body">
-        <div class="context-strip">
-          <span id="today-context-meta" class="context-strip__meta"></span>
+      <div class="page-body page-body--today">
+        <div class="today-head">
+          <div class="context-strip">
+            <span id="today-context-meta" class="context-strip__meta"></span>
+          </div>
+
+          <div id="scene-pills" class="pill-row scene-tabs" role="group" aria-label="聊天场景"></div>
         </div>
 
-        <div id="scene-pills" class="pill-row" role="group" aria-label="聊天场景"></div>
-
-        <section id="topics-container" class="page-body" style="padding: 0;" aria-label="今日话题列表"></section>
+        <section id="topics-container" class="topics-list" aria-label="今日话题列表"></section>
       </div>
 
       <div id="today-cta-dock" class="cta-dock">
@@ -49,8 +51,8 @@
 
     <!-- 对象页 -->
     <main id="view-matches" class="view" aria-label="对象档案与近况">
-      <header class="top-bar">
-        <div id="match-switcher-pills" class="pill-row" style="flex: 1;" role="tablist" aria-label="切换对象"></div>
+      <header class="top-bar top-bar--tabs">
+        <div id="match-switcher-pills" class="pill-row match-tabs" style="flex: 1;" role="tablist" aria-label="切换对象"></div>
         <button id="add-match-btn" class="icon-btn--header" type="button" aria-label="新建对象" title="新建对象">
           <svg class="icon icon--nav" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
         </button>
@@ -65,12 +67,10 @@
         <h1 class="top-bar__title">设置</h1>
       </header>
 
-      <div class="page-body">
-        <div class="section-head">
-          <h2 class="section-head__title">我的小档案</h2>
-        </div>
+      <div class="page-body page-body--settings">
+        <section class="settings-group">
+          <h2 class="section-overline">我的小档案</h2>
 
-        <section class="card">
           <div class="form-grid-2">
             <label class="field">
               <span class="field__label">我的城市</span>
@@ -98,11 +98,11 @@
           </div>
         </section>
 
-        <div class="section-head">
-          <h2 class="section-head__title">AI 模型配置</h2>
-        </div>
+        <div class="section-divider"></div>
 
-        <section class="card">
+        <section class="settings-group">
+          <h2 class="section-overline">AI 模型配置</h2>
+
           <div class="field">
             <span class="field__label">服务商预设</span>
             <div id="ai-provider-pills" class="pill-wrap" role="group" aria-label="AI 服务商预设"></div>
@@ -128,16 +128,16 @@
                   <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                 </button>
               </div>
-              <button id="test-ai-btn" class="btn btn--secondary btn--compact" type="button">测试连接</button>
+              <button id="test-ai-btn" class="btn--text" type="button">测试连接</button>
             </div>
           </div>
         </section>
 
-        <div class="section-head">
-          <h2 class="section-head__title">历史与本机备份</h2>
-        </div>
+        <div class="section-divider"></div>
 
-        <section class="card">
+        <section class="settings-group">
+          <h2 class="section-overline">历史与本机备份</h2>
+
           <button id="history-row-btn" class="list-row" type="button">
             <span>历史已聊话题</span>
             <span class="list-row__right">
@@ -145,13 +145,13 @@
               <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
             </span>
           </button>
-          <div class="divider"></div>
-          <div class="card-actions">
-            <button id="export-backup-btn" class="btn btn--secondary" type="button">
+
+          <div class="backup-actions">
+            <button id="export-backup-btn" class="action-link" type="button">
               <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
               <span>导出备份</span>
             </button>
-            <button id="import-backup-btn" class="btn btn--secondary" type="button">
+            <button id="import-backup-btn" class="action-link" type="button">
               <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
               <span>恢复备份</span>
             </button>
