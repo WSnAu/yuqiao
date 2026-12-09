@@ -4,8 +4,8 @@
   "description": "结合双方档案、近期动态与天气，每日生成自然微信开场白与延伸追问。",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#F6F6F4",
-  "theme_color": "#2E6F68",
+  "background_color": "#F2F2F7",
+  "theme_color": "#F2F2F7",
   "lang": "zh-CN",
   "icons": [
     {
