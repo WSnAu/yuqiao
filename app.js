@@ -5,6 +5,8 @@
   var WEATHER_CACHE_KEY = 'yuqiao_weather_cache_v1';
   var GEO_CACHE_KEY = 'yuqiao_geo_cache_v1';
   var WEATHER_TTL_MS = 2 * 60 * 60 * 1000;
+  var HOT_RESEARCH_CACHE_KEY = 'yuqiao_hot_research_v1';
+  var HOT_RESEARCH_TTL_MS = 2 * 60 * 60 * 1000;
   var TOPIC_TAGS = ['轻松日常', '兴趣深聊', '推进关系'];
   var HOT_TOPIC_TAGS = ['热点新闻', '当地演出', '热门餐厅'];
 
@@ -1274,6 +1276,7 @@
       if (err && err.isMappedApiError) throw err;
       var friendly = mapApiError(err && err.httpStatus, err);
       var mapped = new Error(friendly);
+      mapped.httpStatus = err && err.httpStatus;
       mapped.isMappedApiError = true;
       throw mapped;
     });
@@ -1573,13 +1576,71 @@
     return lines.join('\n');
   }
 
-  function fetchHotResearchBundle(match, hotCfg, locationInfo) {
+  function readHotResearchCache(cacheKey) {
+    try {
+      var raw = localStorage.getItem(HOT_RESEARCH_CACHE_KEY);
+      if (!raw) return null;
+      var map = JSON.parse(raw);
+      if (!map || typeof map !== 'object') return null;
+      var entry = map[cacheKey];
+      if (!entry || !entry.ts || !entry.bundle) return null;
+      if (Date.now() - entry.ts > HOT_RESEARCH_TTL_MS) return null;
+      return entry;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function writeHotResearchCache(cacheKey, entry) {
+    try {
+      var raw = localStorage.getItem(HOT_RESEARCH_CACHE_KEY);
+      var map = raw ? JSON.parse(raw) : {};
+      if (!map || typeof map !== 'object') map = {};
+      var now = Date.now();
+      var keys = Object.keys(map);
+      for (var i = 0; i < keys.length; i++) {
+        if (!map[keys[i]] || !map[keys[i]].ts || (now - map[keys[i]].ts > HOT_RESEARCH_TTL_MS)) {
+          delete map[keys[i]];
+        }
+      }
+      map[cacheKey] = entry;
+      var remain = Object.keys(map);
+      if (remain.length > 6) {
+        remain.sort(function (a, b) { return (map[a].ts || 0) - (map[b].ts || 0); });
+        for (var j = 0; j < remain.length - 6; j++) {
+          delete map[remain[j]];
+        }
+      }
+      localStorage.setItem(HOT_RESEARCH_CACHE_KEY, JSON.stringify(map));
+    } catch (e) {}
+  }
+
+  function buildHotResearchCacheKey(match, locationInfo) {
+    return getTodayIsoDate() + '|' +
+      normalizeCity(locationInfo.city) + '|' +
+      normalizeDistrict(locationInfo.district) + '|' +
+      String(match && match.traits || '').trim().slice(0, 20);
+  }
+
+  function fetchHotResearchBundle(match, hotCfg, locationInfo, onProgress) {
     var todayStr = formatFullDate();
     var areaScope = locationInfo.district
       ? locationInfo.city + '（优先' + locationInfo.district + '及周边）'
       : locationInfo.city;
     var traitsHint = (match.traits || '').trim();
     var avoidHint = (match.avoid || '').trim();
+
+    var searchAiConfig = hotCfg.aiConfig;
+    var usedTurboModel = false;
+    if (hotCfg.webSearchMode === 'qwen' && String(hotCfg.aiConfig.model || '').trim() === 'qwen-plus') {
+      usedTurboModel = true;
+      searchAiConfig = {
+        provider: hotCfg.aiConfig.provider,
+        baseUrl: hotCfg.aiConfig.baseUrl,
+        model: 'qwen-turbo',
+        apiKey: hotCfg.aiConfig.apiKey
+      };
+    }
 
     var tasks = [
       {
@@ -1590,12 +1651,11 @@
         messages: [
           {
             role: 'system',
-            content: '你是真实信息检索助手。必须基于本次联网搜索到的最新结果如实整理，禁止编造未搜到的新闻、日期或媒体名。'
+            content: '你是真实信息检索助手。必须基于本次联网搜索结果整理，严禁编造。只输出 3-4 行极简要点，每行不超过 30 字，格式：日期｜核心事实｜媒体，不写开场白和总结。'
           },
           {
             role: 'user',
-            content: '今天是 ' + todayStr + '。请联网搜索近 7 天内国内或国际 4-5 条真实热门新闻或社会文化科技趣闻（避开灾难、事故和敏感争议）。' +
-              '逐条简明列出：发布日期、事件要点、来源媒体/平台；若某条不确定日期请如实写不确定。'
+            content: '今天是 ' + todayStr + '。搜近 7 天国内国际 3-4 条轻松热点，只选科技、消费、影视文化、体育或生活趣闻；严禁政治会议、领导人活动、政策文件、灾难事故和争议事件。按“日期｜核心事实｜媒体”输出。'
           }
         ]
       },
@@ -1607,13 +1667,13 @@
         messages: [
           {
             role: 'system',
-            content: '你是本地演出展览核查助手。必须基于本次联网搜索结果如实回答；如未搜到目标城市近期确切演出，必须如实写“未搜到确切本地演出”，严禁编造假演出或假日期。'
+            content: '你是本地演出核查助手。必须基于本次联网搜索结果回答；未搜到目标城市近期确切演出时直接写“未搜到确切本地演出”，严禁编造。只输出 3-4 行极简要点，每行不超过 30 字，格式：时间｜演出名｜场馆或来源，不写开场白和总结。'
           },
           {
             role: 'user',
-            content: '今天是 ' + todayStr + '。请联网搜索「' + areaScope + '」近期（近30天内正在上演或即将开演）的真实文娱演出、音乐会、话剧、脱口秀、展览或市集。' +
-              (traitsHint ? '可顺带留意与「' + traitsHint + '」相关的内容。' : '') +
-              '请列出 3-5 条：演出/展览全称、具体时间段、场馆名称、信息来源。若未搜到确切本地排期，请明确写“未搜到确切本地演出”，再附 1-2 条近期全国热映电影或周边大城展演供降级使用。'
+            content: '今天是 ' + todayStr + '。搜「' + areaScope + '」近 30 天内正在或即将举办的真实演出、音乐会、话剧、展览或市集。' +
+              (traitsHint ? '参考偏好：' + traitsHint + '。' : '') +
+              '按“时间｜演出名｜场馆或来源”输出；搜不到确切本地排期就写“未搜到确切本地演出”并附 1-2 条近期热映电影。'
           }
         ]
       },
@@ -1625,32 +1685,43 @@
         messages: [
           {
             role: 'system',
-            content: '你是本地美食口碑核查助手。必须基于本次联网搜索结果如实回答；如未搜到确切门店或新店动态，必须如实说明，严禁编造不存在的店名。'
+            content: '你是本地餐厅口碑核查助手。必须基于本次联网搜索结果回答，严禁编造店名。只输出 3-4 行极简要点，每行不超过 30 字，格式：商圈｜店名与特色｜来源，不写开场白和总结。'
           },
           {
             role: 'user',
-            content: '今天是 ' + todayStr + '。请联网搜索「' + areaScope + '」近期口碑热门餐厅、新开排队人气店或适合约饭的特色馆子。' +
-              (traitsHint ? '对象偏好参考：' + traitsHint + '。' : '') +
+            content: '今天是 ' + todayStr + '。搜「' + areaScope + '」近期口碑热门餐厅、新店或特色馆子。' +
+              (traitsHint ? '偏好：' + traitsHint + '。' : '') +
               (avoidHint ? '避开：' + avoidHint + '。' : '') +
-              '请列出 3-5 家：真实店名、所在商圈/区县、特色菜品与近期热门原因、信息来源。若确实没搜到足够新店，请如实写明并补充当地老牌稳妥热门店。'
+              '按“商圈｜店名与特色｜来源”输出。'
           }
         ]
       }
     ];
 
     var verifiedSourceMap = {};
-    var bundle = { news: null, show: null, food: null, verifiedSourceMap: verifiedSourceMap };
+    var bundle = { news: null, show: null, food: null, verifiedSourceMap: verifiedSourceMap, allOk: false };
     var firstError = null;
     var okCount = 0;
+    var doneCount = 0;
 
-    return Promise.all(tasks.map(function (task) {
+    function runSingleSearch(task, cfgToUse) {
       return callChatCompletion(task.messages, {
-        aiConfig: hotCfg.aiConfig,
+        aiConfig: cfgToUse,
         webSearchMode: hotCfg.webSearchMode,
         freshnessDays: task.freshnessDays,
+        maxTokens: 280,
         temperature: 0.2,
-        timeoutMs: 45000,
+        timeoutMs: 22000,
         returnMeta: true
+      });
+    }
+
+    return Promise.all(tasks.map(function (task) {
+      return runSingleSearch(task, searchAiConfig).catch(function (err) {
+        if (usedTurboModel && err && (err.httpStatus === 400 || err.httpStatus === 404)) {
+          return runSingleSearch(task, hotCfg.aiConfig);
+        }
+        throw err;
       }).then(function (res) {
         okCount++;
         bundle[task.key] = {
@@ -1663,11 +1734,17 @@
           text: '（本路联网检索暂未成功：' + (err && err.message ? err.message : '请求失败') + '）',
           sourcesText: '无'
         };
+      }).finally(function () {
+        doneCount++;
+        if (typeof onProgress === 'function') {
+          onProgress(doneCount, tasks.length);
+        }
       });
     })).then(function () {
       if (okCount === 0) {
         throw firstError || new Error('3 路联网检索均失败，请检查联网模型配置');
       }
+      bundle.allOk = okCount === tasks.length;
       return bundle;
     });
   }
@@ -1781,22 +1858,53 @@
     }
 
     var targetMatchId = match.id;
-    setGenerateLoading(true, '3路联网查证中…');
     if (locationInfo.fallbackToMe) {
       showToast('对象未填城市，暂按「' + locationInfo.label + '」搜演出和餐厅');
     }
 
     var writerCfg = resolveWriterAiConfig(hotCfg);
+    var cacheKey = buildHotResearchCacheKey(match, locationInfo);
+    var cached = readHotResearchCache(cacheKey);
+    var useCache = !!(cached && (cached.useCount || 0) < 2 && cached.bundle && cached.bundle.allOk);
+
+    var researchPromise;
+    if (useCache) {
+      setGenerateLoading(true, '说人话润色中…');
+      writeHotResearchCache(cacheKey, {
+        ts: cached.ts,
+        useCount: (cached.useCount || 0) + 1,
+        bundle: cached.bundle
+      });
+      researchPromise = Promise.resolve(cached.bundle);
+    } else {
+      setGenerateLoading(true, '联网查证中 (0/3)…');
+      researchPromise = fetchHotResearchBundle(match, hotCfg, locationInfo, function (done, total) {
+        if (isGenerating) {
+          setGenerateLoading(true, '联网查证中 (' + done + '/' + total + ')…');
+        }
+      }).then(function (bundle) {
+        if (bundle && bundle.allOk) {
+          writeHotResearchCache(cacheKey, {
+            ts: Date.now(),
+            useCount: 0,
+            bundle: bundle
+          });
+        }
+        return bundle;
+      });
+    }
+
     var latestSourceMap = {};
-    fetchHotResearchBundle(match, hotCfg, locationInfo)
+    researchPromise
       .then(function (researchBundle) {
         latestSourceMap = researchBundle.verifiedSourceMap || {};
         setGenerateLoading(true, '说人话润色中…');
         var writerMessages = buildHotWriterMessages(match, locationInfo, researchBundle);
         return callChatCompletion(writerMessages, {
           aiConfig: writerCfg,
+          maxTokens: 650,
           temperature: 0.7,
-          timeoutMs: 45000
+          timeoutMs: 30000
         });
       })
       .then(function (rawText) {
