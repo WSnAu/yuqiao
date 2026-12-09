@@ -1161,14 +1161,34 @@
     });
   }
 
+  function getConfigDisplayLabel(cfg) {
+    var provider = cfg && cfg.provider ? String(cfg.provider) : '';
+    var url = cfg && cfg.baseUrl ? String(cfg.baseUrl).toLowerCase() : '';
+    if (provider === 'deepseek' || url.indexOf('deepseek.com') !== -1) return 'DeepSeek';
+    if (provider === 'qwen' || url.indexOf('dashscope.aliyuncs.com') !== -1) return '通义千问';
+    if (provider === 'zhipu' || url.indexOf('open.bigmodel.cn') !== -1) return '智谱 GLM';
+    if (provider === 'siliconflow' || url.indexOf('siliconflow.cn') !== -1) return '硅基流动';
+    return 'AI 接口';
+  }
+
   function mapApiError(status, err) {
-    if (err && err.name === 'AbortError') return 'AI 响应超时，请稍后再点一次重试';
-    if (status === 401 || status === 403) return 'API Key 无效或无权限，请检查是否完整复制';
-    if (status === 402 || status === 429) return '接口余额不足或调用超限，请到服务商后台查看额度';
-    if (status === 404) return '接口地址或模型名不对，请核对服务商配置';
-    if (status && status >= 500) return '模型服务商暂时繁忙，请稍后再试';
-    if (status) return '请求失败（状态码 ' + status + '），请检查服务商配置';
-    return '网络连不上该接口，请检查网络或切换其他预设服务商';
+    var prefix = (err && err.sourceLabel) ? '「' + err.sourceLabel + '」' : '';
+    var detail = String((err && err.apiCode) || '') + ' ' + String((err && err.apiMessage) || '');
+    if (err && err.name === 'AbortError') return prefix + '响应超时，请稍后再点一次重试';
+    if (status === 401 || status === 403) return prefix + 'API Key 无效或无权限，请检查是否完整复制';
+    if (status === 402 || /balance|arrearage|insufficient|overdue/i.test(detail)) {
+      return prefix + '余额不足或账户欠费，请到对应服务商后台查看';
+    }
+    if (status === 429) {
+      if (/free.?tier/i.test(detail)) {
+        return prefix + '免费额度已用完，请在百炼后台关闭“仅使用免费额度”后再试';
+      }
+      return prefix + '并发请求太快触发限流，请等几秒再点';
+    }
+    if (status === 404) return prefix + '接口地址或模型名不对，请核对服务商配置';
+    if (status && status >= 500) return prefix + '服务商暂时繁忙，请稍后再试';
+    if (status) return prefix + '请求失败（状态码 ' + status + '），请检查服务商配置';
+    return prefix + '网络连不上该接口，请检查网络或切换其他预设服务商';
   }
 
   function extractSearchSources(data) {
@@ -1194,9 +1214,18 @@
     return out;
   }
 
+  function cloneCallOptions(opts) {
+    var next = {};
+    for (var k in opts) {
+      if (Object.prototype.hasOwnProperty.call(opts, k)) next[k] = opts[k];
+    }
+    return next;
+  }
+
   function callChatCompletion(messages, options) {
     var opts = options || {};
     var cfg = opts.aiConfig || state.ai;
+    var sourceLabel = opts.sourceLabel || getConfigDisplayLabel(cfg);
     var baseUrl = (cfg.baseUrl || '').trim().replace(/\/+$/, '');
     var model = (cfg.model || '').trim();
     var apiKey = (cfg.apiKey || '').trim();
@@ -1248,17 +1277,37 @@
     }, opts.timeoutMs || 45000).then(function (res) {
       if (!res.ok) {
         if (res.status === 400 && hasAdvancedSearch && !opts._isFallbackRetry) {
-          var retryOpts = {};
-          for (var k in opts) {
-            if (Object.prototype.hasOwnProperty.call(opts, k)) retryOpts[k] = opts[k];
-          }
+          var retryOpts = cloneCallOptions(opts);
           retryOpts._minimalSearch = true;
           retryOpts._isFallbackRetry = true;
           return callChatCompletion(messages, retryOpts);
         }
-        var e = new Error('HTTP ' + res.status);
-        e.httpStatus = res.status;
-        throw e;
+        return res.text().catch(function () { return ''; }).then(function (rawBody) {
+          var apiCode = '';
+          var apiMessage = '';
+          try {
+            var parsedErr = rawBody ? JSON.parse(rawBody) : null;
+            if (parsedErr && typeof parsedErr === 'object') {
+              apiCode = (parsedErr.error && parsedErr.error.code) || parsedErr.code || '';
+              apiMessage = (parsedErr.error && parsedErr.error.message) || parsedErr.message || '';
+            }
+          } catch (ignore) {}
+          var detailText = String(apiCode) + ' ' + String(apiMessage);
+          var isBillingOrQuota = /balance|arrearage|insufficient|overdue|free.?tier/i.test(detailText);
+          if (res.status === 429 && !opts._rateRetryDone && !isBillingOrQuota) {
+            var rateRetryOpts = cloneCallOptions(opts);
+            rateRetryOpts._rateRetryDone = true;
+            return delayMs(1200).then(function () {
+              return callChatCompletion(messages, rateRetryOpts);
+            });
+          }
+          var e = new Error('HTTP ' + res.status);
+          e.httpStatus = res.status;
+          e.apiCode = String(apiCode || '');
+          e.apiMessage = String(apiMessage || '');
+          e.sourceLabel = sourceLabel;
+          throw e;
+        });
       }
       return res.json().then(function (data) {
         var choice = data && data.choices && data.choices[0];
@@ -1274,9 +1323,13 @@
       });
     }).catch(function (err) {
       if (err && err.isMappedApiError) throw err;
+      if (err && !err.sourceLabel) err.sourceLabel = sourceLabel;
       var friendly = mapApiError(err && err.httpStatus, err);
       var mapped = new Error(friendly);
       mapped.httpStatus = err && err.httpStatus;
+      mapped.apiCode = err && err.apiCode;
+      mapped.apiMessage = err && err.apiMessage;
+      mapped.sourceLabel = sourceLabel;
       mapped.isMappedApiError = true;
       throw mapped;
     });
@@ -1704,9 +1757,14 @@
     var okCount = 0;
     var doneCount = 0;
 
+    var searchSourceLabel = hotCfg.webSearchMode === 'qwen'
+      ? '千问联网'
+      : (hotCfg.webSearchMode === 'zhipu' ? '智谱联网' : '热点联网模型');
+
     function runSingleSearch(task, cfgToUse) {
       return callChatCompletion(task.messages, {
         aiConfig: cfgToUse,
+        sourceLabel: searchSourceLabel,
         webSearchMode: hotCfg.webSearchMode,
         freshnessDays: task.freshnessDays,
         maxTokens: 280,
@@ -1716,9 +1774,14 @@
       });
     }
 
-    return Promise.all(tasks.map(function (task) {
-      return runSingleSearch(task, searchAiConfig).catch(function (err) {
-        if (usedTurboModel && err && (err.httpStatus === 400 || err.httpStatus === 404)) {
+    return Promise.all(tasks.map(function (task, idx) {
+      var staggerMs = idx * 350;
+      var startP = staggerMs ? delayMs(staggerMs) : Promise.resolve();
+      return startP.then(function () {
+        return runSingleSearch(task, searchAiConfig);
+      }).catch(function (err) {
+        var st = err && err.httpStatus;
+        if (usedTurboModel && (st === 400 || st === 403 || st === 404 || st === 429)) {
           return runSingleSearch(task, hotCfg.aiConfig);
         }
         throw err;
@@ -1902,6 +1965,7 @@
         var writerMessages = buildHotWriterMessages(match, locationInfo, researchBundle);
         return callChatCompletion(writerMessages, {
           aiConfig: writerCfg,
+          sourceLabel: getConfigDisplayLabel(writerCfg) + '润色',
           maxTokens: 650,
           temperature: 0.7,
           timeoutMs: 30000
