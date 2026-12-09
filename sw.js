@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yuqiao-shell-v7';
+const CACHE_NAME = 'yuqiao-shell-v8';
 const SHELL_ASSETS = [
   './',
   './index.html',

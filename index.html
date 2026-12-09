@@ -31,11 +31,16 @@
 
       <div class="page-body page-body--today">
         <div class="today-head">
+          <div id="topic-mode-tabs" class="mode-tabs" role="tablist" aria-label="话题模式">
+            <button class="mode-tab is-selected" type="button" role="tab" aria-selected="true" data-topic-mode="personal">专属话题</button>
+            <button class="mode-tab" type="button" role="tab" aria-selected="false" data-topic-mode="hot">热点热聊</button>
+          </div>
+
           <div class="context-strip">
             <span id="today-context-meta" class="context-strip__meta"></span>
           </div>
 
-          <div id="scene-pills" class="pill-row scene-tabs" role="group" aria-label="聊天场景"></div>
+          <div id="scene-pills" class="pill-row scene-chips" role="group" aria-label="聊天场景"></div>
         </div>
 
         <section id="topics-container" class="topics-list" aria-label="今日话题列表"></section>
@@ -129,6 +134,42 @@
                 </button>
               </div>
               <button id="test-ai-btn" class="btn--text" type="button">测试连接</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="section-divider"></div>
+
+        <section class="settings-group">
+          <h2 class="section-overline">热点联网模型（热点热聊）</h2>
+
+          <div class="field">
+            <span class="field__label">联网模型预设</span>
+            <div id="hot-ai-provider-pills" class="pill-wrap" role="group" aria-label="热点联网模型预设"></div>
+            <p id="hot-ai-hint" class="field-hint"></p>
+          </div>
+
+          <div id="hot-ai-custom-fields" class="form-grid-2 is-hidden">
+            <label class="field">
+              <span class="field__label">接口地址 (Base URL)</span>
+              <textarea id="hot-ai-baseurl" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.example.com/v1"></textarea>
+            </label>
+            <label class="field">
+              <span class="field__label">模型名称</span>
+              <textarea id="hot-ai-model" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="如：qwen-plus"></textarea>
+            </label>
+          </div>
+
+          <div id="hot-ai-key-field" class="field is-hidden">
+            <span class="field__label">API Key</span>
+            <div class="key-row">
+              <div class="key-input-wrap">
+                <input id="hot-ai-apikey" class="input" type="password" placeholder="sk-..." autocomplete="off">
+                <button id="toggle-hot-key-btn" class="key-eye-btn" type="button" aria-label="显示或隐藏热点模型 API Key">
+                  <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+              <button id="test-hot-ai-btn" class="btn--text" type="button">测试联网</button>
             </div>
           </div>
         </section>

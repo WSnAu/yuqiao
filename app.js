@@ -6,6 +6,7 @@
   var GEO_CACHE_KEY = 'yuqiao_geo_cache_v1';
   var WEATHER_TTL_MS = 2 * 60 * 60 * 1000;
   var TOPIC_TAGS = ['轻松日常', '兴趣深聊', '推进关系'];
+  var HOT_TOPIC_TAGS = ['热点新闻', '当地演出', '热门餐厅'];
 
   var SCENES = ['刚下班', '周末闲聊', '冷场破冰', '准备约见', '延续上次'];
   var STAGES = ['初识破冰', '逐渐熟悉', '准备约见', '见面升温'];
@@ -18,8 +19,15 @@
     { id: 'qwen', label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
     { id: 'custom', label: '自定义', baseUrl: '', model: '' }
   ];
+  var HOT_PROVIDERS = [
+    { id: 'reuse', label: '复用主模型', baseUrl: '', model: '' },
+    { id: 'qwen', label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+    { id: 'zhipu', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
+    { id: 'custom', label: '自定义', baseUrl: '', model: '' }
+  ];
 
   var currentTab = 'today';
+  var currentTopicMode = 'personal';
   var selectedScene = '刚下班';
   var historyFilterMatchId = 'all';
   var notesExpanded = false;
@@ -27,6 +35,7 @@
   var toastTimer = null;
   var isGenerating = false;
   var isTestingAi = false;
+  var isTestingHotAi = false;
 
   function uid(prefix) {
     return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
@@ -75,6 +84,12 @@
         model: 'deepseek-chat',
         apiKey: ''
       },
+      hotAi: {
+        provider: 'reuse',
+        baseUrl: '',
+        model: '',
+        apiKey: ''
+      },
       matches: [
         {
           id: matchId,
@@ -113,6 +128,8 @@
               talked: true
             }
           ],
+          todayHotTopics: [],
+          todayHotDate: '',
           history: []
         }
       ]
@@ -130,6 +147,13 @@
       var parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.matches)) {
         return createDefaultData();
+      }
+      if (!parsed.hotAi || typeof parsed.hotAi !== 'object') {
+        parsed.hotAi = { provider: 'reuse', baseUrl: '', model: '', apiKey: '' };
+      }
+      for (var i = 0; i < parsed.matches.length; i++) {
+        if (!Array.isArray(parsed.matches[i].todayHotTopics)) parsed.matches[i].todayHotTopics = [];
+        if (typeof parsed.matches[i].todayHotDate !== 'string') parsed.matches[i].todayHotDate = '';
       }
       return parsed;
     } catch (e) {
@@ -229,6 +253,13 @@
     var ctaDock = document.getElementById('today-cta-dock');
     var genLabel = document.getElementById('generate-btn-label');
 
+    var modeBtns = document.querySelectorAll('#topic-mode-tabs [data-topic-mode]');
+    for (var m = 0; m < modeBtns.length; m++) {
+      var isModeActive = modeBtns[m].getAttribute('data-topic-mode') === currentTopicMode;
+      modeBtns[m].classList.toggle('is-selected', isModeActive);
+      modeBtns[m].setAttribute('aria-selected', isModeActive ? 'true' : 'false');
+    }
+
     // Scene pills
     scenesEl.innerHTML = SCENES.map(function (scene) {
       var selected = selectedScene === scene ? ' is-selected' : '';
@@ -266,14 +297,23 @@
     metaEl.textContent = formatContextLine(myCity, myDistrict, herCity, herDistrict, null, null);
     refreshWeatherForToday(match.id);
 
-    var topics = match.todayTopics || [];
-    var isTodayBatch = topics.length > 0 && match.todayDate === getTodayIsoDate();
-    genLabel.textContent = isTodayBatch ? '换一批话题' : '生成今日话题';
+    var isHotMode = currentTopicMode === 'hot';
+    var topics = isHotMode ? (match.todayHotTopics || []) : (match.todayTopics || []);
+    var batchDate = isHotMode ? match.todayHotDate : match.todayDate;
+    var isTodayBatch = topics.length > 0 && batchDate === getTodayIsoDate();
+    if (isHotMode) {
+      genLabel.textContent = isTodayBatch ? '换一批热点' : '生成今日热点';
+    } else {
+      genLabel.textContent = isTodayBatch ? '换一批话题' : '生成今日话题';
+    }
 
     if (!topics.length) {
+      var emptyMsg = isHotMode
+        ? '点击下方按钮，联网搜近期热点与她所在城市的演出、热门餐厅。'
+        : '点击下方按钮，生成今天的 3 个话题。';
       container.innerHTML =
         '<div class="empty-box">' +
-        '<p class="empty-box__text">点击下方按钮，生成今天的 3 个话题。</p>' +
+        '<p class="empty-box__text">' + emptyMsg + '</p>' +
         '</div>';
       return;
     }
@@ -284,12 +324,16 @@
       var badge = t.talked ? '<span class="talked-badge">已聊过</span>' : '';
       var talkBtnLabel = t.talked ? '已聊过' : '标为已聊';
       var indexLabel = String(idx + 1).padStart(2, '0') + ' · ' + t.tag;
+      var contextHtml = t.context
+        ? '<p class="topic-context"><span class="topic-context__label">背景 · </span><span class="topic-context__text">' + escapeHtml(t.context) + '</span></p>'
+        : '';
       return (
         '<article class="topic-item' + talkedCls + '" data-topic-id="' + escapeHtml(t.id) + '">' +
           '<div class="topic-item__head">' +
             '<span class="topic-index">' + escapeHtml(indexLabel) + '</span>' +
             badge +
           '</div>' +
+          contextHtml +
           '<p class="topic-item__opener">' + escapeHtml(t.opener) + '</p>' +
           '<div class="followup-quote">' +
             '<span class="followup-quote__label">接话延伸</span>' +
@@ -460,6 +504,40 @@
     document.getElementById('ai-model').value = state.ai.model || '';
     document.getElementById('ai-apikey').value = state.ai.apiKey || '';
 
+    var hotAi = state.hotAi || { provider: 'reuse', baseUrl: '', model: '', apiKey: '' };
+    document.getElementById('hot-ai-provider-pills').innerHTML = HOT_PROVIDERS.map(function (p) {
+      var sel = hotAi.provider === p.id ? ' is-selected' : '';
+      return '<button class="pill' + sel + '" type="button" data-hot-ai-provider="' + escapeHtml(p.id) + '">' + escapeHtml(p.label) + '</button>';
+    }).join('');
+
+    var isHotCustom = hotAi.provider === 'custom';
+    var isHotReuse = hotAi.provider === 'reuse';
+    document.getElementById('hot-ai-custom-fields').classList.toggle('is-hidden', !isHotCustom);
+    document.getElementById('hot-ai-key-field').classList.toggle('is-hidden', isHotReuse);
+    document.getElementById('hot-ai-baseurl').value = hotAi.baseUrl || '';
+    document.getElementById('hot-ai-model').value = hotAi.model || '';
+    document.getElementById('hot-ai-apikey').value = hotAi.apiKey || '';
+
+    var hintEl = document.getElementById('hot-ai-hint');
+    if (hintEl) {
+      var hotCfg = resolveHotAiConfig();
+      if (isHotReuse) {
+        if (hotCfg.ok) {
+          hintEl.textContent = '当前主模型支持联网，热点热聊将自动复用主模型并开启搜索';
+          hintEl.classList.remove('field-hint--warn');
+        } else {
+          hintEl.textContent = '当前主模型不支持联网，建议上面选「通义千问」或「智谱 GLM」单独用于搜热点';
+          hintEl.classList.add('field-hint--warn');
+        }
+      } else if (hotAi.provider === 'custom') {
+        hintEl.textContent = '请填写支持联网搜索的兼容接口（日常话题仍走上方主模型）';
+        hintEl.classList.remove('field-hint--warn');
+      } else {
+        hintEl.textContent = '生成热点热聊时自动开启全网搜索，日常话题仍走上方主模型';
+        hintEl.classList.remove('field-hint--warn');
+      }
+    }
+
     document.getElementById('history-talked-count').textContent = collectTalkedHistory('all').length + ' 条';
   }
 
@@ -491,13 +569,17 @@
         });
       }
 
-      var tList = m.todayTopics || [];
+      var tList = (m.todayTopics || []).concat(m.todayHotTopics || []);
       for (var j = 0; j < tList.length; j++) {
         var ti = tList[j];
         if (!ti || !ti.talked || !ti.opener) continue;
         var tKey = m.id + '::' + ti.opener;
         if (seen[tKey]) continue;
         seen[tKey] = true;
+        var isHotItem = HOT_TOPIC_TAGS.indexOf(ti.tag) !== -1;
+        var dateStr = isHotItem
+          ? (m.todayHotDate ? m.todayHotDate.slice(5).replace('-', '月') + '日' : '今日')
+          : (m.todayDate ? m.todayDate.slice(5).replace('-', '月') + '日' : '今日');
         items.push({
           matchId: m.id,
           matchName: matchName,
@@ -505,7 +587,7 @@
           id: ti.id || '',
           tag: ti.tag || '已聊过',
           opener: ti.opener,
-          date: m.todayDate ? m.todayDate.slice(5).replace('-', '月') + '日' : '今日',
+          date: dateStr,
           ts: Date.now()
         });
       }
@@ -596,6 +678,13 @@
         }
       }
     }
+    if (Array.isArray(match.todayHotTopics)) {
+      for (var k = 0; k < match.todayHotTopics.length; k++) {
+        if (match.todayHotTopics[k].opener === openerText) {
+          match.todayHotTopics[k].talked = false;
+        }
+      }
+    }
     saveState();
     renderHistorySheet();
     renderSettings();
@@ -638,6 +727,7 @@
 
     var srcMe = src.me && typeof src.me === 'object' ? src.me : {};
     var srcAi = src.ai && typeof src.ai === 'object' ? src.ai : {};
+    var srcHotAi = src.hotAi && typeof src.hotAi === 'object' ? src.hotAi : {};
     var normalizedMatches = src.matches.map(function (m, idx) {
       var item = m && typeof m === 'object' ? m : {};
       return {
@@ -671,6 +761,19 @@
           };
         }) : [],
         todayDate: item.todayDate ? String(item.todayDate) : '',
+        todayHotTopics: Array.isArray(item.todayHotTopics) ? item.todayHotTopics.filter(function (t) {
+          return t && typeof t.opener === 'string';
+        }).map(function (t) {
+          return {
+            id: String(t.id || uid('ht')),
+            tag: String(t.tag || '热点新闻'),
+            context: String(t.context || ''),
+            opener: t.opener,
+            followup: String(t.followup || ''),
+            talked: !!t.talked
+          };
+        }) : [],
+        todayHotDate: item.todayHotDate ? String(item.todayHotDate) : '',
         history: Array.isArray(item.history) ? item.history.filter(function (h) {
           return h && typeof h.opener === 'string';
         }).map(function (h) {
@@ -706,6 +809,12 @@
         baseUrl: String(srcAi.baseUrl || 'https://api.deepseek.com/v1'),
         model: String(srcAi.model || 'deepseek-chat'),
         apiKey: String(srcAi.apiKey || '')
+      },
+      hotAi: {
+        provider: String(srcHotAi.provider || 'reuse'),
+        baseUrl: String(srcHotAi.baseUrl || ''),
+        model: String(srcHotAi.model || ''),
+        apiKey: String(srcHotAi.apiKey || '')
       },
       matches: normalizedMatches
     };
@@ -1046,9 +1155,10 @@
 
   function callChatCompletion(messages, options) {
     var opts = options || {};
-    var baseUrl = (state.ai.baseUrl || '').trim().replace(/\/+$/, '');
-    var model = (state.ai.model || '').trim();
-    var apiKey = (state.ai.apiKey || '').trim();
+    var cfg = opts.aiConfig || state.ai;
+    var baseUrl = (cfg.baseUrl || '').trim().replace(/\/+$/, '');
+    var model = (cfg.model || '').trim();
+    var apiKey = (cfg.apiKey || '').trim();
     var endpoint = /\/chat\/completions$/i.test(baseUrl) ? baseUrl : baseUrl + '/chat/completions';
 
     var payload = {
@@ -1057,6 +1167,12 @@
       temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.85
     };
     if (opts.maxTokens) payload.max_tokens = opts.maxTokens;
+    if (opts.webSearchMode === 'qwen') {
+      payload.enable_search = true;
+      payload.search_options = { forced_search: true };
+    } else if (opts.webSearchMode === 'zhipu') {
+      payload.tools = [{ type: 'web_search', web_search: { enable: true } }];
+    }
 
     return fetchWithTimeout(endpoint, {
       method: 'POST',
@@ -1130,12 +1246,52 @@
     return results;
   }
 
-  function buildTopicMessages(match, weatherInfo) {
-    var recentNotes = (match.notes || []).slice(0, 10);
-    var notesText = recentNotes.length
-      ? recentNotes.map(function (n) { return '- [' + n.date + '] ' + n.text; }).join('\n')
-      : '暂无近期随手记';
+  function parseHotTopicsResponse(rawText) {
+    var cleaned = String(rawText || '').trim();
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
 
+    var parsed = null;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch (e) {
+      var start = cleaned.indexOf('[');
+      var end = cleaned.lastIndexOf(']');
+      if (start !== -1 && end > start) {
+        parsed = JSON.parse(cleaned.slice(start, end + 1));
+      } else {
+        throw new Error('热点内容格式没解析出来，请再点一次换一批');
+      }
+    }
+
+    var list = Array.isArray(parsed) ? parsed : (parsed && (parsed.topics || parsed.items || parsed.data));
+    if (!Array.isArray(list) || !list.length) {
+      throw new Error('没有搜到有效热点话题，请再点一次试试');
+    }
+
+    var results = [];
+    for (var i = 0; i < Math.min(list.length, 3); i++) {
+      var item = list[i] || {};
+      var context = stripEmojis(item.context || item.background || item.summary || '');
+      var opener = stripEmojis(item.opener || item.opening || item.message || '');
+      var followup = stripEmojis(item.followup || item.followUp || item.tip || '');
+      if (!opener) continue;
+      results.push({
+        id: uid('ht'),
+        tag: HOT_TOPIC_TAGS[results.length] || stripEmojis(item.tag) || '热点新闻',
+        context: context || '近期真实热门动态，可顺势自然开启聊天',
+        opener: opener,
+        followup: followup || '顺着她回的内容追问一个小细节，先别急着换话题',
+        talked: false
+      });
+    }
+
+    if (!results.length) {
+      throw new Error('热点内容返回为空，请再试一次');
+    }
+    return results;
+  }
+
+  function collectAvoidOpenerList(match) {
     var avoidMap = {};
     var avoidList = [];
     var hist = (match.history || []).slice(0, 15);
@@ -1145,21 +1301,36 @@
         avoidList.push(hist[i].opener);
       }
     }
-    var curTopics = match.todayTopics || [];
-    for (var j = 0; j < curTopics.length; j++) {
-      if (curTopics[j].opener && !avoidMap[curTopics[j].opener]) {
-        avoidMap[curTopics[j].opener] = true;
-        avoidList.push(curTopics[j].opener);
+    var curList = (match.todayTopics || []).concat(match.todayHotTopics || []);
+    for (var j = 0; j < curList.length; j++) {
+      if (curList[j].opener && !avoidMap[curList[j].opener]) {
+        avoidMap[curList[j].opener] = true;
+        avoidList.push(curList[j].opener);
       }
     }
+    return avoidList;
+  }
+
+  function getPaceRule(match) {
+    if (match.pace === '慢热简短') {
+      return '慢热简短：降低对方回复压力，优先给轻松分享自己见闻或低压力二选一，不要连环追问。';
+    }
+    if (match.pace === '健谈爱分享') {
+      return '健谈爱分享：可以抛有画面感的小问题或邀请她分享观点/日常细节。';
+    }
+    return '正常互动：自然口语开场，带一点轻松分享欲。';
+  }
+
+  function buildTopicMessages(match, weatherInfo) {
+    var recentNotes = (match.notes || []).slice(0, 10);
+    var notesText = recentNotes.length
+      ? recentNotes.map(function (n) { return '- [' + n.date + '] ' + n.text; }).join('\n')
+      : '暂无近期随手记';
+
+    var avoidList = collectAvoidOpenerList(match);
     var avoidHistoryText = avoidList.length ? avoidList.map(function (s) { return '- ' + s; }).join('\n') : '暂无';
 
-    var paceRule = '正常互动：自然口语开场，带一点轻松分享欲。';
-    if (match.pace === '慢热简短') {
-      paceRule = '慢热简短：降低对方回复压力，优先给轻松分享自己见闻或低压力二选一，不要连环追问。';
-    } else if (match.pace === '健谈爱分享') {
-      paceRule = '健谈爱分享：可以抛有画面感的小问题或邀请她分享观点/日常细节。';
-    }
+    var paceRule = getPaceRule(match);
 
     var myPlace = formatPlaceLabel(state.me.city, state.me.district);
     var herPlace = formatPlaceLabel(match.city, match.district);
@@ -1215,14 +1386,130 @@
     ];
   }
 
-  function archiveTalkedTopics(match) {
+  function resolveHotAiConfig() {
+    var hotAi = state.hotAi || { provider: 'reuse', baseUrl: '', model: '', apiKey: '' };
+    if (hotAi.provider === 'reuse') {
+      var mainProvider = state.ai.provider;
+      var mainUrl = (state.ai.baseUrl || '').toLowerCase();
+      var searchMode = '';
+      if (mainProvider === 'qwen' || mainUrl.indexOf('dashscope.aliyuncs.com') !== -1) {
+        searchMode = 'qwen';
+      } else if (mainProvider === 'zhipu' || mainUrl.indexOf('open.bigmodel.cn') !== -1) {
+        searchMode = 'zhipu';
+      } else if (mainProvider === 'custom') {
+        searchMode = 'custom';
+      } else {
+        return {
+          ok: false,
+          reason: '当前主模型不支持联网，请在设置页「热点联网模型」中选通义千问或智谱 GLM'
+        };
+      }
+      if (!(state.ai.apiKey || '').trim()) {
+        return { ok: false, reason: '请先在设置页填好主模型 API Key' };
+      }
+      if (mainProvider === 'custom' && (!(state.ai.baseUrl || '').trim() || !(state.ai.model || '').trim())) {
+        return { ok: false, reason: '请先补全自定义接口地址和模型名称' };
+      }
+      return { ok: true, aiConfig: state.ai, webSearchMode: searchMode };
+    }
+
+    if (!(hotAi.apiKey || '').trim()) {
+      return { ok: false, reason: '请先在设置页「热点联网模型」中填好 API Key' };
+    }
+    if (hotAi.provider === 'custom' && (!(hotAi.baseUrl || '').trim() || !(hotAi.model || '').trim())) {
+      return { ok: false, reason: '请补全热点联网模型的自定义接口地址和模型名称' };
+    }
+    return {
+      ok: true,
+      aiConfig: hotAi,
+      webSearchMode: hotAi.provider === 'qwen' ? 'qwen' : (hotAi.provider === 'zhipu' ? 'zhipu' : 'custom')
+    };
+  }
+
+  function resolveHotTargetLocation(match) {
+    var herCity = (match && match.city || '').trim();
+    var herDistrict = (match && match.district || '').trim();
+    if (herCity) {
+      return {
+        city: herCity,
+        district: herDistrict,
+        label: herDistrict ? herCity + '·' + herDistrict : herCity,
+        fallbackToMe: false
+      };
+    }
+    var myCity = (state.me.city || '').trim();
+    var myDistrict = (state.me.district || '').trim();
+    if (myCity) {
+      return {
+        city: myCity,
+        district: myDistrict,
+        label: myDistrict ? myCity + '·' + myDistrict : myCity,
+        fallbackToMe: true
+      };
+    }
+    return null;
+  }
+
+  function buildHotTopicMessages(match, locationInfo) {
+    var recentNotes = (match.notes || []).slice(0, 6);
+    var notesText = recentNotes.length
+      ? recentNotes.map(function (n) { return '- [' + n.date + '] ' + n.text; }).join('\n')
+      : '暂无近期随手记';
+
+    var avoidList = collectAvoidOpenerList(match);
+    var avoidHistoryText = avoidList.length ? avoidList.map(function (s) { return '- ' + s; }).join('\n') : '暂无';
+
+    var paceRule = getPaceRule(match);
+    var areaRule = locationInfo.district
+      ? locationInfo.city + '全市范围，优先「' + locationInfo.district + '」及周边商圈/场馆'
+      : locationInfo.city + '全市范围热门商圈与场馆';
+
+    var sysPrompt =
+      '你帮用户基于【真实联网搜索到的最新信息】，给相亲对象生成 3 条“热点热聊”微信开场白。写作遵循“说人话”原则：事实必须来自联网搜索结果，严禁编造不存在的新闻、演出、餐厅或时间地点；直接写真人微信里随手发的一两句短话。\n' +
+      '必须严格按顺序返回 3 条热点话题：\n' +
+      '1. 第1条 tag="热点新闻"：近 3-7 天国内或国际热门事件（优先科技、文化、生活趣闻、体育等轻松有聊头的话题），严禁沉重灾难、事故和引战政治争议。\n' +
+      '2. 第2条 tag="当地演出"：搜索目标地区（' + areaRule + '）近期正在上演或即将开演的真实文娱演出、展览、脱口秀、音乐会或特色市集，优先结合她的兴趣。\n' +
+      '3. 第3条 tag="热门餐厅"：搜索目标地区（' + areaRule + '）近期真实口碑热门餐厅、网红新店或排队人气店，优先贴合她的口味兴趣并避开避雷点。\n' +
+      '格式与话术硬性要求：\n' +
+      '1. context（15-38字）：用一句话交代真实背景（如事件要点、演出/展馆+时间、店名+所在商圈/特色菜），方便用户心里有底，禁止空话。\n' +
+      '2. opener（12-32字）：自然微信开场白，不要 Emoji；严禁“对了”“突然想起”“话说”“听说最近”“不知道你”“最近忙不忙”“值得一提的是”等 AI 套话。\n' +
+      '3. followup（15-35字）：用大白话直接说“她回什么就怎么接”，禁用说教腔。\n' +
+      '4. 适配她的回应节奏：' + paceRule + ' 贴合当前聊天场景、双方关系阶段，并严格避开避雷点。\n' +
+      '5. 只输出纯 JSON 数组，不要 Markdown 代码块、不要多余解释。固定返回 3 条对象，tag 依次为 "热点新闻"、"当地演出"、"热门餐厅"，每条字段为 {"tag": "...", "context": "简短真实背景", "opener": "微信开场白", "followup": "接话建议"}。';
+
+    var userPrompt =
+      '【当前时刻】' + formatFullDate() + ' ' + getTimeContextLabel() + '\n' +
+      '【当下场景】' + (selectedScene || '不限场景，贴合当前时段') + '\n' +
+      '【本地演出与餐厅搜索目标地】' + areaRule + '\n\n' +
+      '【我的说话语气与资料】\n' +
+      '- 地区：' + formatPlaceLabel(state.me.city, state.me.district) + '\n' +
+      '- 职业：' + (state.me.job || '未填') + '\n' +
+      '- 兴趣：' + (state.me.interests || '未填') + '\n' +
+      '- 说话语气：' + (state.me.tone || '随和接地气') + '\n\n' +
+      '【对方档案】\n' +
+      '- 称呼：' + (match.name || '对方') + '\n' +
+      '- 地区：' + formatPlaceLabel(match.city, match.district) + '\n' +
+      '- 关系阶段：' + (match.stage || '初识破冰') + '\n' +
+      '- 回应节奏：' + (match.pace || '正常互动') + '\n' +
+      '- 兴趣与性格：' + (match.traits || '未填') + '\n' +
+      '- 避雷点：' + (match.avoid || '无') + '\n\n' +
+      '【最近随手记】\n' + notesText + '\n\n' +
+      '【已聊过或刚看过的开场白（务必换新热点、勿重复）】\n' + avoidHistoryText;
+
+    return [
+      { role: 'system', content: sysPrompt },
+      { role: 'user', content: userPrompt }
+    ];
+  }
+
+  function archiveTalkedTopics(match, mode) {
     if (!match) return;
     if (!Array.isArray(match.history)) match.history = [];
     var seen = {};
     for (var i = 0; i < match.history.length; i++) {
       if (match.history[i].opener) seen[match.history[i].opener] = true;
     }
-    var list = match.todayTopics || [];
+    var list = mode === 'hot' ? (match.todayHotTopics || []) : (match.todayTopics || []);
     for (var j = list.length - 1; j >= 0; j--) {
       var t = list[j];
       if (t.talked && t.opener && !seen[t.opener]) {
@@ -1239,7 +1526,7 @@
     }
   }
 
-  function setGenerateLoading(loading) {
+  function setGenerateLoading(loading, loadingLabel) {
     isGenerating = loading;
     var btn = document.getElementById('generate-topics-btn');
     var label = document.getElementById('generate-btn-label');
@@ -1249,12 +1536,69 @@
     if (icon) icon.classList.toggle('is-spinning', loading);
     if (container) container.classList.toggle('topics-loading', loading);
     if (loading && label) {
-      label.textContent = '生成中…';
+      label.textContent = loadingLabel || '生成中…';
     } else if (label) {
       var m = getActiveMatch();
-      var hasToday = m && (m.todayTopics || []).length > 0 && m.todayDate === getTodayIsoDate();
-      label.textContent = hasToday ? '换一批话题' : '生成今日话题';
+      if (currentTopicMode === 'hot') {
+        var hasHotToday = m && (m.todayHotTopics || []).length > 0 && m.todayHotDate === getTodayIsoDate();
+        label.textContent = hasHotToday ? '换一批热点' : '生成今日热点';
+      } else {
+        var hasToday = m && (m.todayTopics || []).length > 0 && m.todayDate === getTodayIsoDate();
+        label.textContent = hasToday ? '换一批话题' : '生成今日话题';
+      }
     }
+  }
+
+  function generateHotTopicsForActiveMatch(match) {
+    var hotCfg = resolveHotAiConfig();
+    if (!hotCfg.ok) {
+      switchTab('settings');
+      showToast(hotCfg.reason);
+      return;
+    }
+    var locationInfo = resolveHotTargetLocation(match);
+    if (!locationInfo) {
+      switchTab('matches');
+      showToast('请先填写对象所在城市，再搜当地演出与热门餐厅');
+      return;
+    }
+
+    var targetMatchId = match.id;
+    setGenerateLoading(true, '联网搜热点中…');
+    if (locationInfo.fallbackToMe) {
+      showToast('对象未填城市，暂按「' + locationInfo.label + '」搜演出和餐厅');
+    }
+
+    var messages = buildHotTopicMessages(match, locationInfo);
+    callChatCompletion(messages, {
+      aiConfig: hotCfg.aiConfig,
+      webSearchMode: hotCfg.webSearchMode,
+      temperature: 0.75,
+      timeoutMs: 60000
+    })
+      .then(function (rawText) {
+        var newHotTopics = parseHotTopicsResponse(rawText);
+        var currentMatch = null;
+        for (var i = 0; i < state.matches.length; i++) {
+          if (state.matches[i].id === targetMatchId) {
+            currentMatch = state.matches[i];
+            break;
+          }
+        }
+        if (!currentMatch) return;
+        archiveTalkedTopics(currentMatch, 'hot');
+        currentMatch.todayHotTopics = newHotTopics;
+        currentMatch.todayHotDate = getTodayIsoDate();
+        saveState();
+        if (currentTab === 'today' && currentTopicMode === 'hot') renderToday();
+        showToast('已生成 3 个热点话题');
+      })
+      .catch(function (err) {
+        showToast(err && err.message ? err.message : '热点生成失败，请稍后重试');
+      })
+      .finally(function () {
+        setGenerateLoading(false);
+      });
   }
 
   function generateTopicsForActiveMatch() {
@@ -1262,6 +1606,10 @@
     var match = getActiveMatch();
     if (!match) {
       createNewMatchAndOpen();
+      return;
+    }
+    if (currentTopicMode === 'hot') {
+      generateHotTopicsForActiveMatch(match);
       return;
     }
     if (!(state.ai.apiKey || '').trim()) {
@@ -1299,7 +1647,7 @@
           }
         }
         if (!currentMatch) return;
-        archiveTalkedTopics(currentMatch);
+        archiveTalkedTopics(currentMatch, 'personal');
         currentMatch.todayTopics = newTopics;
         currentMatch.todayDate = getTodayIsoDate();
         saveState();
@@ -1311,6 +1659,45 @@
       })
       .finally(function () {
         setGenerateLoading(false);
+      });
+  }
+
+  function testHotAiConnection() {
+    if (isTestingHotAi) return;
+    var hotCfg = resolveHotAiConfig();
+    if (!hotCfg.ok) {
+      showToast(hotCfg.reason);
+      var keyInput = document.getElementById('hot-ai-apikey');
+      if (keyInput && state.hotAi && state.hotAi.provider !== 'reuse') keyInput.focus();
+      return;
+    }
+
+    var btn = document.getElementById('test-hot-ai-btn');
+    isTestingHotAi = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '测试中…';
+    }
+
+    callChatCompletion([{ role: 'user', content: '联网查一下今天日期并回复OK' }], {
+      aiConfig: hotCfg.aiConfig,
+      webSearchMode: hotCfg.webSearchMode,
+      maxTokens: 30,
+      temperature: 0,
+      timeoutMs: 25000
+    })
+      .then(function () {
+        showToast('联网模型连接成功，可以回首页搜热点了');
+      })
+      .catch(function (err) {
+        showToast(err && err.message ? err.message : '联网测试失败，请核对配置');
+      })
+      .finally(function () {
+        isTestingHotAi = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '测试联网';
+        }
       });
   }
 
@@ -1362,6 +1749,8 @@
       avoid: '',
       notes: [],
       todayTopics: [],
+      todayHotTopics: [],
+      todayHotDate: '',
       history: []
     };
     state.matches.unshift(newMatch);
@@ -1421,6 +1810,16 @@
       switchTab('matches');
     });
 
+    document.getElementById('topic-mode-tabs').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-topic-mode]');
+      if (!btn || isGenerating) return;
+      var mode = btn.getAttribute('data-topic-mode');
+      if (mode && mode !== currentTopicMode) {
+        currentTopicMode = mode;
+        renderToday();
+      }
+    });
+
     document.getElementById('scene-pills').addEventListener('click', function (e) {
       var btn = e.target.closest('[data-scene]');
       if (!btn) return;
@@ -1436,10 +1835,11 @@
       if (!match) return;
       var topicId = btn.getAttribute('data-topic-id');
       var action = btn.getAttribute('data-action');
+      var topicList = currentTopicMode === 'hot' ? (match.todayHotTopics || []) : (match.todayTopics || []);
       var topic = null;
-      for (var k = 0; k < match.todayTopics.length; k++) {
-        if (match.todayTopics[k].id === topicId) {
-          topic = match.todayTopics[k];
+      for (var k = 0; k < topicList.length; k++) {
+        if (topicList[k].id === topicId) {
+          topic = topicList[k];
           break;
         }
       }
@@ -1668,6 +2068,46 @@
     });
 
     document.getElementById('test-ai-btn').addEventListener('click', testAiConnection);
+
+    document.getElementById('hot-ai-provider-pills').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-hot-ai-provider]');
+      if (!btn) return;
+      if (!state.hotAi) state.hotAi = { provider: 'reuse', baseUrl: '', model: '', apiKey: '' };
+      var pid = btn.getAttribute('data-hot-ai-provider');
+      state.hotAi.provider = pid;
+      for (var pIdx = 0; pIdx < HOT_PROVIDERS.length; pIdx++) {
+        if (HOT_PROVIDERS[pIdx].id === pid && pid !== 'custom' && pid !== 'reuse') {
+          state.hotAi.baseUrl = HOT_PROVIDERS[pIdx].baseUrl;
+          state.hotAi.model = HOT_PROVIDERS[pIdx].model;
+          break;
+        }
+      }
+      saveState();
+      renderSettings();
+    });
+
+    document.getElementById('hot-ai-baseurl').addEventListener('input', function () {
+      if (!state.hotAi) state.hotAi = { provider: 'reuse', baseUrl: '', model: '', apiKey: '' };
+      state.hotAi.baseUrl = this.value;
+      saveState();
+    });
+    document.getElementById('hot-ai-model').addEventListener('input', function () {
+      if (!state.hotAi) state.hotAi = { provider: 'reuse', baseUrl: '', model: '', apiKey: '' };
+      state.hotAi.model = this.value;
+      saveState();
+    });
+    document.getElementById('hot-ai-apikey').addEventListener('input', function () {
+      if (!state.hotAi) state.hotAi = { provider: 'reuse', baseUrl: '', model: '', apiKey: '' };
+      state.hotAi.apiKey = this.value;
+      saveState();
+    });
+
+    document.getElementById('toggle-hot-key-btn').addEventListener('click', function () {
+      var input = document.getElementById('hot-ai-apikey');
+      input.type = input.type === 'password' ? 'text' : 'password';
+    });
+
+    document.getElementById('test-hot-ai-btn').addEventListener('click', testHotAiConnection);
     document.getElementById('history-row-btn').addEventListener('click', openHistorySheet);
     document.getElementById('close-history-btn').addEventListener('click', closeHistorySheet);
     document.getElementById('history-sheet-backdrop').addEventListener('click', function (e) {
@@ -1712,7 +2152,9 @@
       if (!target || !target.classList || !target.classList.contains('input--scroll')) return;
       if (/[\r\n]/.test(target.value)) {
         var pos = target.selectionStart;
-        var rep = (target.id === 'ai-baseurl' || target.id === 'ai-model') ? '' : ' ';
+        var isUrlOrModel = target.id === 'ai-baseurl' || target.id === 'ai-model' ||
+          target.id === 'hot-ai-baseurl' || target.id === 'hot-ai-model';
+        var rep = isUrlOrModel ? '' : ' ';
         var cleaned = target.value.replace(/[\r\n]+/g, rep);
         var diff = target.value.length - cleaned.length;
         target.value = cleaned;
@@ -1724,30 +2166,32 @@
     }, true);
 
     // API Key 框保留 <input> 密码遮罩，额外补充手指横滑查看支持
-    var apiKeyInput = document.getElementById('ai-apikey');
-    if (apiKeyInput) {
-      var keyTouch = { active: false, startX: 0, startY: 0, scrollLeft: 0 };
-      apiKeyInput.addEventListener('touchstart', function (e) {
+    function bindTouchSwipeScroll(inputEl) {
+      if (!inputEl) return;
+      var touchState = { active: false, startX: 0, startY: 0, scrollLeft: 0 };
+      inputEl.addEventListener('touchstart', function (e) {
         if (!e.touches || e.touches.length !== 1) return;
-        keyTouch.active = true;
-        keyTouch.startX = e.touches[0].clientX;
-        keyTouch.startY = e.touches[0].clientY;
-        keyTouch.scrollLeft = apiKeyInput.scrollLeft;
+        touchState.active = true;
+        touchState.startX = e.touches[0].clientX;
+        touchState.startY = e.touches[0].clientY;
+        touchState.scrollLeft = inputEl.scrollLeft;
       }, { passive: true });
-      apiKeyInput.addEventListener('touchmove', function (e) {
-        if (!keyTouch.active || !e.touches || e.touches.length !== 1) return;
-        if (apiKeyInput.scrollWidth <= apiKeyInput.clientWidth) return;
-        var dx = keyTouch.startX - e.touches[0].clientX;
-        var dy = keyTouch.startY - e.touches[0].clientY;
+      inputEl.addEventListener('touchmove', function (e) {
+        if (!touchState.active || !e.touches || e.touches.length !== 1) return;
+        if (inputEl.scrollWidth <= inputEl.clientWidth) return;
+        var dx = touchState.startX - e.touches[0].clientX;
+        var dy = touchState.startY - e.touches[0].clientY;
         if (Math.abs(dx) > Math.abs(dy)) {
-          apiKeyInput.scrollLeft = keyTouch.scrollLeft + dx;
+          inputEl.scrollLeft = touchState.scrollLeft + dx;
           e.preventDefault();
         }
       }, { passive: false });
-      apiKeyInput.addEventListener('touchend', function () {
-        keyTouch.active = false;
+      inputEl.addEventListener('touchend', function () {
+        touchState.active = false;
       }, { passive: true });
     }
+    bindTouchSwipeScroll(document.getElementById('ai-apikey'));
+    bindTouchSwipeScroll(document.getElementById('hot-ai-apikey'));
   }
 
   function registerServiceWorker() {

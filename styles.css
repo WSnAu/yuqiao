@@ -232,7 +232,43 @@ button {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
+}
+
+.mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  border-bottom: 1px solid var(--border);
+  margin: -12px -20px 2px;
+  padding: 0 20px;
+}
+
+.mode-tab {
+  min-height: 44px;
+  padding: 10px 0;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 400;
+  white-space: nowrap;
+  position: relative;
+  transition: color var(--transition);
+}
+
+.mode-tab.is-selected {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.mode-tab.is-selected::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background-color: var(--ink);
 }
 
 .context-strip {
@@ -259,6 +295,16 @@ button {
 
 .pill-row::-webkit-scrollbar {
   display: none;
+}
+
+.scene-chips {
+  gap: 6px;
+}
+
+.scene-chips .pill {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 13.5px;
 }
 
 .scene-tabs,
@@ -358,10 +404,27 @@ button {
 }
 
 .topic-item.is-talked .topic-item__opener,
+.topic-item.is-talked .topic-context__label,
+.topic-item.is-talked .topic-context__text,
 .topic-item.is-talked .followup-quote__text,
 .topic-item.is-talked .followup-quote__label,
 .topic-item.is-talked .topic-index {
   color: var(--text-muted);
+}
+
+.topic-context {
+  margin: -2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.topic-context__label {
+  color: var(--text-secondary);
+}
+
+.topic-context__text {
+  color: var(--text-secondary);
 }
 
 .topic-item__head {
@@ -645,6 +708,17 @@ button {
   font-size: 12px;
   font-weight: 400;
   color: var(--text-secondary);
+}
+
+.field-hint {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.field-hint--warn {
+  color: var(--danger);
 }
 
 .input,
