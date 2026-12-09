@@ -29,6 +29,7 @@
   ];
 
   var currentTab = 'today';
+  var tabScrollTop = { today: 0, matches: 0, settings: 0 };
   var currentTopicMode = 'personal';
   var selectedScene = '刚下班';
   var historyFilterMatchId = 'all';
@@ -230,6 +231,10 @@
   }
 
   function switchTab(tab) {
+    var prevTab = currentTab;
+    if (prevTab && prevTab !== tab) {
+      tabScrollTop[prevTab] = window.scrollY || document.documentElement.scrollTop || 0;
+    }
     currentTab = tab;
     var views = ['today', 'matches', 'settings'];
     for (var i = 0; i < views.length; i++) {
@@ -243,6 +248,9 @@
     if (tab === 'today') renderToday();
     if (tab === 'matches') renderMatches();
     if (tab === 'settings') renderSettings();
+    if (prevTab !== tab) {
+      window.scrollTo(0, tabScrollTop[tab] || 0);
+    }
   }
 
   function renderToday() {
@@ -610,14 +618,21 @@
     return items;
   }
 
+  function syncSheetBodyLock() {
+    var anyOpen = !!document.querySelector('.sheet-backdrop.is-open');
+    document.body.classList.toggle('has-sheet-open', anyOpen);
+  }
+
   function openHistorySheet() {
     historyFilterMatchId = 'all';
     renderHistorySheet();
     document.getElementById('history-sheet-backdrop').classList.add('is-open');
+    syncSheetBodyLock();
   }
 
   function closeHistorySheet() {
     document.getElementById('history-sheet-backdrop').classList.remove('is-open');
+    syncSheetBodyLock();
   }
 
   function renderHistorySheet() {
@@ -2154,6 +2169,7 @@
     editingNoteId = null;
     saveState();
     closeMatchSheet();
+    tabScrollTop.matches = 0;
     switchTab('matches');
     var nameInput = document.getElementById('match-name-input');
     if (nameInput) {
@@ -2184,10 +2200,12 @@
       }).join('');
     }
     document.getElementById('match-sheet-backdrop').classList.add('is-open');
+    syncSheetBodyLock();
   }
 
   function closeMatchSheet() {
     document.getElementById('match-sheet-backdrop').classList.remove('is-open');
+    syncSheetBodyLock();
   }
 
   function bindEvents() {
@@ -2195,7 +2213,12 @@
     var navBtns = document.querySelectorAll('.nav-item');
     for (var i = 0; i < navBtns.length; i++) {
       navBtns[i].addEventListener('click', function () {
-        switchTab(this.getAttribute('data-tab'));
+        var targetTab = this.getAttribute('data-tab');
+        if (targetTab === currentTab) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        switchTab(targetTab);
       });
     }
 
@@ -2587,6 +2610,13 @@
     }
     bindTouchSwipeScroll(document.getElementById('ai-apikey'));
     bindTouchSwipeScroll(document.getElementById('hot-ai-apikey'));
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        closeMatchSheet();
+        closeHistorySheet();
+      }
+    });
   }
 
   function registerServiceWorker() {
