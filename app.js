@@ -230,6 +230,19 @@
       .replace(/"/g, '&quot;');
   }
 
+  function syncNavIndicator(tab) {
+    var navEl = document.querySelector('.bottom-nav');
+    if (!navEl) return;
+    var tabs = ['today', 'matches', 'settings'];
+    var idx = tabs.indexOf(tab);
+    navEl.style.setProperty('--active-tab-index', String(idx < 0 ? 0 : idx));
+  }
+
+  function syncTopBarScroll() {
+    var top = window.scrollY || document.documentElement.scrollTop || 0;
+    document.body.classList.toggle('is-scrolled', top > 4);
+  }
+
   function switchTab(tab) {
     var prevTab = currentTab;
     if (prevTab && prevTab !== tab) {
@@ -245,12 +258,14 @@
     for (var j = 0; j < navBtns.length; j++) {
       navBtns[j].classList.toggle('is-active', navBtns[j].getAttribute('data-tab') === tab);
     }
+    syncNavIndicator(tab);
     if (tab === 'today') renderToday();
     if (tab === 'matches') renderMatches();
     if (tab === 'settings') renderSettings();
     if (prevTab !== tab) {
       window.scrollTo(0, tabScrollTop[tab] || 0);
     }
+    syncTopBarScroll();
   }
 
   function renderToday() {
@@ -263,6 +278,10 @@
     var ctaDock = document.getElementById('today-cta-dock');
     var genLabel = document.getElementById('generate-btn-label');
 
+    var modeTabsEl = document.getElementById('topic-mode-tabs');
+    if (modeTabsEl) {
+      modeTabsEl.style.setProperty('--mode-index', currentTopicMode === 'hot' ? '1' : '0');
+    }
     var modeBtns = document.querySelectorAll('#topic-mode-tabs [data-topic-mode]');
     for (var m = 0; m < modeBtns.length; m++) {
       var isModeActive = modeBtns[m].getAttribute('data-topic-mode') === currentTopicMode;
@@ -2611,6 +2630,8 @@
     bindTouchSwipeScroll(document.getElementById('ai-apikey'));
     bindTouchSwipeScroll(document.getElementById('hot-ai-apikey'));
 
+    window.addEventListener('scroll', syncTopBarScroll, { passive: true });
+
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
         closeMatchSheet();
@@ -2628,6 +2649,8 @@
   }
 
   bindEvents();
+  syncNavIndicator(currentTab);
+  syncTopBarScroll();
   renderToday();
   registerServiceWorker();
 })();

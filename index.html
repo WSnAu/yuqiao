@@ -32,6 +32,7 @@
       <div class="page-body page-body--today">
         <div class="today-head">
           <div id="topic-mode-tabs" class="mode-tabs" role="tablist" aria-label="话题模式">
+            <span class="mode-tabs__thumb" aria-hidden="true"></span>
             <button class="mode-tab is-selected" type="button" role="tab" aria-selected="true" data-topic-mode="personal">专属话题</button>
             <button class="mode-tab" type="button" role="tab" aria-selected="false" data-topic-mode="hot">热点热聊</button>
           </div>
@@ -204,6 +205,7 @@
 
     <!-- 底部导航栏 -->
     <nav class="bottom-nav" aria-label="主导航">
+      <span class="bottom-nav__indicator" aria-hidden="true"></span>
       <button class="nav-item is-active" type="button" data-tab="today" aria-label="今日" title="今日">
         <span class="nav-item__pill">
           <svg class="icon icon--nav" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>
@@ -230,7 +232,9 @@
     <div class="sheet">
       <div class="sheet__head">
         <h2 class="sheet__title">选择相亲对象</h2>
-        <button id="close-sheet-btn" class="icon-text-btn" type="button">关闭</button>
+        <button id="close-sheet-btn" class="sheet__close-btn" type="button" aria-label="关闭" title="关闭">
+          <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
       <div id="sheet-match-list" class="page-body" style="padding: 0;"></div>
       <button id="sheet-new-match-btn" class="btn btn--secondary btn--full" type="button">+ 新建对象</button>
@@ -242,7 +246,9 @@
     <div class="sheet sheet--tall">
       <div class="sheet__head">
         <h2 class="sheet__title">历史已聊话题</h2>
-        <button id="close-history-btn" class="icon-text-btn" type="button">关闭</button>
+        <button id="close-history-btn" class="sheet__close-btn" type="button" aria-label="关闭" title="关闭">
+          <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
       <div id="history-filter-pills" class="pill-row"></div>
       <div id="history-list" class="history-list"></div>
