@@ -406,6 +406,8 @@ button {
 .topic-item.is-talked .topic-item__opener,
 .topic-item.is-talked .topic-context__label,
 .topic-item.is-talked .topic-context__text,
+.topic-item.is-talked .topic-context__meta,
+.topic-item.is-talked .topic-source-link,
 .topic-item.is-talked .followup-quote__text,
 .topic-item.is-talked .followup-quote__label,
 .topic-item.is-talked .topic-index {
@@ -425,6 +427,23 @@ button {
 
 .topic-context__text {
   color: var(--text-secondary);
+}
+
+.topic-context__meta {
+  color: var(--text-secondary);
+}
+
+.topic-source-link {
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--quote-rule);
+  transition: color var(--transition);
+}
+
+.topic-source-link:active,
+.topic-source-link:hover {
+  color: var(--text-primary);
 }
 
 .topic-item__head {

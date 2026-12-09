@@ -324,8 +324,20 @@
       var badge = t.talked ? '<span class="talked-badge">已聊过</span>' : '';
       var talkBtnLabel = t.talked ? '已聊过' : '标为已聊';
       var indexLabel = String(idx + 1).padStart(2, '0') + ' · ' + t.tag;
-      var contextHtml = t.context
-        ? '<p class="topic-context"><span class="topic-context__label">背景 · </span><span class="topic-context__text">' + escapeHtml(t.context) + '</span></p>'
+      var safeUrl = (t.sourceUrl && /^https?:\/\//i.test(t.sourceUrl)) ? t.sourceUrl : '';
+      var metaParts = [];
+      if (t.sourceDate) metaParts.push(escapeHtml(t.sourceDate));
+      if (safeUrl) {
+        metaParts.push('<a class="topic-source-link" href="' + escapeHtml(safeUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(t.sourceName || '来源') + '</a>');
+      } else if (t.sourceName) {
+        metaParts.push(escapeHtml(t.sourceName));
+      }
+      var metaHtml = metaParts.length ? '<span class="topic-context__meta">' + (t.context ? ' · ' : '') + metaParts.join(' · ') + '</span>' : '';
+      var contextHtml = (t.context || metaHtml)
+        ? '<p class="topic-context">' +
+            (t.context ? '<span class="topic-context__label">背景 · </span><span class="topic-context__text">' + escapeHtml(t.context) + '</span>' : '') +
+            metaHtml +
+          '</p>'
         : '';
       return (
         '<article class="topic-item' + talkedCls + '" data-topic-id="' + escapeHtml(t.id) + '">' +
@@ -764,10 +776,14 @@
         todayHotTopics: Array.isArray(item.todayHotTopics) ? item.todayHotTopics.filter(function (t) {
           return t && typeof t.opener === 'string';
         }).map(function (t) {
+          var rawUrl = String(t.sourceUrl || '').trim();
           return {
             id: String(t.id || uid('ht')),
             tag: String(t.tag || '热点新闻'),
             context: String(t.context || ''),
+            sourceDate: String(t.sourceDate || ''),
+            sourceName: String(t.sourceName || ''),
+            sourceUrl: /^https?:\/\//i.test(rawUrl) ? rawUrl : '',
             opener: t.opener,
             followup: String(t.followup || ''),
             talked: !!t.talked
@@ -1153,6 +1169,29 @@
     return '网络连不上该接口，请检查网络或切换其他预设服务商';
   }
 
+  function extractSearchSources(data) {
+    var list = [];
+    if (data && data.search_info && Array.isArray(data.search_info.search_results)) {
+      list = data.search_info.search_results;
+    } else if (data && Array.isArray(data.web_search)) {
+      list = data.web_search;
+    }
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i] || {};
+      var url = String(r.url || r.link || '').trim();
+      if (!/^https?:\/\//i.test(url)) continue;
+      out.push({
+        title: String(r.title || '').trim(),
+        url: url,
+        site: String(r.site_name || r.media || '').trim(),
+        date: String(r.publish_time || r.publish_date || '').trim(),
+        snippet: String(r.snippet || r.content || '').trim()
+      });
+    }
+    return out;
+  }
+
   function callChatCompletion(messages, options) {
     var opts = options || {};
     var cfg = opts.aiConfig || state.ai;
@@ -1167,11 +1206,34 @@
       temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.85
     };
     if (opts.maxTokens) payload.max_tokens = opts.maxTokens;
+
+    var hasAdvancedSearch = false;
     if (opts.webSearchMode === 'qwen') {
       payload.enable_search = true;
-      payload.search_options = { forced_search: true };
+      if (opts._minimalSearch) {
+        payload.search_options = { forced_search: true };
+      } else {
+        hasAdvancedSearch = true;
+        payload.search_options = {
+          forced_search: true,
+          enable_source: true,
+          search_strategy: 'turbo'
+        };
+        if (opts.freshnessDays) {
+          payload.search_options.freshness = opts.freshnessDays;
+        }
+      }
     } else if (opts.webSearchMode === 'zhipu') {
-      payload.tools = [{ type: 'web_search', web_search: { enable: true } }];
+      if (opts._minimalSearch) {
+        payload.tools = [{ type: 'web_search', web_search: { enable: true } }];
+      } else {
+        hasAdvancedSearch = true;
+        var wsCfg = { enable: true, search_result: true };
+        if (opts.freshnessDays) {
+          wsCfg.search_recency_filter = opts.freshnessDays <= 7 ? 'oneWeek' : 'oneMonth';
+        }
+        payload.tools = [{ type: 'web_search', web_search: wsCfg }];
+      }
     }
 
     return fetchWithTimeout(endpoint, {
@@ -1183,19 +1245,37 @@
       body: JSON.stringify(payload)
     }, opts.timeoutMs || 45000).then(function (res) {
       if (!res.ok) {
+        if (res.status === 400 && hasAdvancedSearch && !opts._isFallbackRetry) {
+          var retryOpts = {};
+          for (var k in opts) {
+            if (Object.prototype.hasOwnProperty.call(opts, k)) retryOpts[k] = opts[k];
+          }
+          retryOpts._minimalSearch = true;
+          retryOpts._isFallbackRetry = true;
+          return callChatCompletion(messages, retryOpts);
+        }
         var e = new Error('HTTP ' + res.status);
         e.httpStatus = res.status;
         throw e;
       }
-      return res.json();
-    }).then(function (data) {
-      var choice = data && data.choices && data.choices[0];
-      var content = choice && choice.message && choice.message.content;
-      if (!content) throw new Error('Empty AI content');
-      return content;
+      return res.json().then(function (data) {
+        var choice = data && data.choices && data.choices[0];
+        var content = choice && choice.message && choice.message.content;
+        if (!content) throw new Error('Empty AI content');
+        if (opts.returnMeta) {
+          return {
+            content: content,
+            sources: extractSearchSources(data)
+          };
+        }
+        return content;
+      });
     }).catch(function (err) {
-      var friendly = mapApiError(err.httpStatus, err);
-      throw new Error(friendly);
+      if (err && err.isMappedApiError) throw err;
+      var friendly = mapApiError(err && err.httpStatus, err);
+      var mapped = new Error(friendly);
+      mapped.isMappedApiError = true;
+      throw mapped;
     });
   }
 
@@ -1246,7 +1326,7 @@
     return results;
   }
 
-  function parseHotTopicsResponse(rawText) {
+  function parseHotTopicsResponse(rawText, verifiedSourceMap) {
     var cleaned = String(rawText || '').trim();
     cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
 
@@ -1268,6 +1348,7 @@
       throw new Error('没有搜到有效热点话题，请再点一次试试');
     }
 
+    var sourceMap = verifiedSourceMap || {};
     var results = [];
     for (var i = 0; i < Math.min(list.length, 3); i++) {
       var item = list[i] || {};
@@ -1275,10 +1356,24 @@
       var opener = stripEmojis(item.opener || item.opening || item.message || '');
       var followup = stripEmojis(item.followup || item.followUp || item.tip || '');
       if (!opener) continue;
+
+      var sourceId = String(item.sourceId || '').trim();
+      var matchedSource = (sourceId && sourceMap[sourceId]) ? sourceMap[sourceId] : null;
+      var sourceDate = stripEmojis(item.sourceDate || '');
+      var sourceName = stripEmojis(item.sourceName || '');
+      var sourceUrl = '';
+      if (matchedSource && /^https?:\/\//i.test(matchedSource.url)) {
+        sourceUrl = matchedSource.url;
+        if (!sourceName) sourceName = stripEmojis(matchedSource.site || matchedSource.title || '来源');
+      }
+
       results.push({
         id: uid('ht'),
         tag: HOT_TOPIC_TAGS[results.length] || stripEmojis(item.tag) || '热点新闻',
         context: context || '近期真实热门动态，可顺势自然开启聊天',
+        sourceDate: sourceDate,
+        sourceName: sourceName,
+        sourceUrl: sourceUrl,
         opener: opener,
         followup: followup || '顺着她回的内容追问一个小细节，先别急着换话题',
         talked: false
@@ -1321,6 +1416,14 @@
     return '正常互动：自然口语开场，带一点轻松分享欲。';
   }
 
+  var SHUORENHUA_CORE_RULES =
+    '写作严格遵守“说人话”（shuorenhua）原则：\n' +
+    '1. 保事实与限定：不编造不存在的事实、日期、地点、演出或店名；无来源依据不能写成裸事实；保留核心对象、条件与本来语气。\n' +
+    '2. 写平实、去夸饰与口号：删除空洞宣传词和情绪口号（如“令人惊叹”“刷爆全网”“极致体验”“不可错过”“绝对值得”“天花板”），不替用户拔高热情或写成营销号公告。\n' +
+    '3. 删伪转场、纯客套与口头填充：严禁出现“对了”“突然想起”“刚刚想到”“话说”“顺便”“听说”“听说最近”“看你之前说”“不知道你”“最近忙不忙”“辛苦啦”“注意保暖”“感觉挺有意思的”“不可否认”“值得一提的是”等 AI 味开头和模板词。\n' +
+    '4. 去书面腔与名词化：直接写真人微信里随手发的一两句短口语，每条 opener 控制在 12-32 字，不要 Emoji，禁止查户口式连环提问。\n' +
+    '5. followup（15-35 字）用大白话直接说“她回什么就怎么接”，禁用“展现同理心”“自然拉近距离”等说教腔。';
+
   function buildTopicMessages(match, weatherInfo) {
     var recentNotes = (match.notes || []).slice(0, 10);
     var notesText = recentNotes.length
@@ -1349,17 +1452,15 @@
     }
 
     var sysPrompt =
-      '你帮用户给相亲对象发微信开场白。写作遵循“说人话”原则：保事实不编造、去表演腔、去套话和空洞铺垫、去排比和书面腔、去大厂和情感博主黑话，直接写真人微信里随手发的一两句短话。\n' +
-      '必须遵守：\n' +
-      '1. 字数与口语：每条 opener 控制在 12-32 字，直接切入主题，像熟人微信随口一说，不要 Emoji。\n' +
-      '2. 禁用 AI 味伪转场与模板词：严禁出现“对了”“突然想起”“刚刚想到”“话说”“顺便”“听说”“看你之前说”“不知道你”“最近忙不忙”“辛苦啦”“注意保暖”“感觉挺有意思的”“不可否认”“值得一提的是”等开头和客套话。\n' +
-      '3. 单一自然切入点：每条只抓 1 个切入点（一条近期随手记、或当下天气时段、或一个共同兴趣），严禁把天气、她的兴趣、我的资料硬缝进同一句话；禁止查户口式连环提问；必须避开她的避雷点，并注意近期随手记的日期先后（几天前提过的事可自然问后续）。\n' +
-      '4. 风格参考：\n' +
+      '你帮用户给相亲对象发微信开场白。\n' +
+      SHUORENHUA_CORE_RULES + '\n' +
+      '话题选取要求：\n' +
+      '1. 单一自然切入点：每条只抓 1 个切入点（一条近期随手记、或当下天气时段、或一个共同兴趣），严禁把天气、她的兴趣、我的资料硬缝进同一句话；必须避开她的避雷点，并注意近期随手记的日期先后。\n' +
+      '2. 风格参考：\n' +
       '   - 反例（禁写）：对了，突然想起你上周说想看胶片摄影展，不知道你周末去了没有呀？最近降温记得注意保暖哦。\n' +
       '   - 正例（照写）：城西那个胶片展你去了吗，看网上说周末排队挺久\n' +
-      '5. 适配她的回应节奏：' + paceRule + '\n' +
-      '6. followup（15-35 字）用大白话直接说“她回什么就怎么接”，禁用“展现同理心”“自然拉近距离”等说教腔。\n' +
-      '7. 只输出纯 JSON 数组，不要 Markdown 代码块、不要多余解释。固定返回 3 条对象，tag 依次为 "轻松日常"、"兴趣深聊"、"推进关系"，每条字段为 {"tag": "...", "opener": "直接发微信的开场白", "followup": "接话建议"}。';
+      '3. 适配她的回应节奏：' + paceRule + '\n' +
+      '4. 只输出纯 JSON 数组，不要 Markdown 代码块、不要多余解释。固定返回 3 条对象，tag 依次为 "轻松日常"、"兴趣深聊"、"推进关系"，每条字段为 {"tag": "...", "opener": "直接发微信的开场白", "followup": "接话建议"}。';
 
     var userPrompt =
       '【当前时刻】' + formatFullDate() + ' ' + getTimeContextLabel() + '\n' +
@@ -1450,7 +1551,128 @@
     return null;
   }
 
-  function buildHotTopicMessages(match, locationInfo) {
+  function resolveWriterAiConfig(hotCfg) {
+    var mainOk = !!(state.ai.apiKey || '').trim();
+    if (mainOk && state.ai.provider === 'custom') {
+      mainOk = !!(state.ai.baseUrl || '').trim() && !!(state.ai.model || '').trim();
+    }
+    return mainOk ? state.ai : hotCfg.aiConfig;
+  }
+
+  function formatVerifiedSourcesBlock(prefix, sources, verifiedSourceMap) {
+    if (!sources || !sources.length) return '（联网接口未附带结构化网页链接）';
+    var lines = [];
+    for (var i = 0; i < Math.min(sources.length, 5); i++) {
+      var sid = prefix + (i + 1);
+      var s = sources[i];
+      verifiedSourceMap[sid] = s;
+      lines.push('- [' + sid + '] ' + (s.title || '网页结果') +
+        (s.site ? '（' + s.site + '）' : '') +
+        (s.date ? ' [' + s.date + ']' : ''));
+    }
+    return lines.join('\n');
+  }
+
+  function fetchHotResearchBundle(match, hotCfg, locationInfo) {
+    var todayStr = formatFullDate();
+    var areaScope = locationInfo.district
+      ? locationInfo.city + '（优先' + locationInfo.district + '及周边）'
+      : locationInfo.city;
+    var traitsHint = (match.traits || '').trim();
+    var avoidHint = (match.avoid || '').trim();
+
+    var tasks = [
+      {
+        key: 'news',
+        prefix: 'N',
+        label: '热点新闻',
+        freshnessDays: 7,
+        messages: [
+          {
+            role: 'system',
+            content: '你是真实信息检索助手。必须基于本次联网搜索到的最新结果如实整理，禁止编造未搜到的新闻、日期或媒体名。'
+          },
+          {
+            role: 'user',
+            content: '今天是 ' + todayStr + '。请联网搜索近 7 天内国内或国际 4-5 条真实热门新闻或社会文化科技趣闻（避开灾难、事故和敏感争议）。' +
+              '逐条简明列出：发布日期、事件要点、来源媒体/平台；若某条不确定日期请如实写不确定。'
+          }
+        ]
+      },
+      {
+        key: 'show',
+        prefix: 'S',
+        label: '当地演出',
+        freshnessDays: 30,
+        messages: [
+          {
+            role: 'system',
+            content: '你是本地演出展览核查助手。必须基于本次联网搜索结果如实回答；如未搜到目标城市近期确切演出，必须如实写“未搜到确切本地演出”，严禁编造假演出或假日期。'
+          },
+          {
+            role: 'user',
+            content: '今天是 ' + todayStr + '。请联网搜索「' + areaScope + '」近期（近30天内正在上演或即将开演）的真实文娱演出、音乐会、话剧、脱口秀、展览或市集。' +
+              (traitsHint ? '可顺带留意与「' + traitsHint + '」相关的内容。' : '') +
+              '请列出 3-5 条：演出/展览全称、具体时间段、场馆名称、信息来源。若未搜到确切本地排期，请明确写“未搜到确切本地演出”，再附 1-2 条近期全国热映电影或周边大城展演供降级使用。'
+          }
+        ]
+      },
+      {
+        key: 'food',
+        prefix: 'R',
+        label: '热门餐厅',
+        freshnessDays: 30,
+        messages: [
+          {
+            role: 'system',
+            content: '你是本地美食口碑核查助手。必须基于本次联网搜索结果如实回答；如未搜到确切门店或新店动态，必须如实说明，严禁编造不存在的店名。'
+          },
+          {
+            role: 'user',
+            content: '今天是 ' + todayStr + '。请联网搜索「' + areaScope + '」近期口碑热门餐厅、新开排队人气店或适合约饭的特色馆子。' +
+              (traitsHint ? '对象偏好参考：' + traitsHint + '。' : '') +
+              (avoidHint ? '避开：' + avoidHint + '。' : '') +
+              '请列出 3-5 家：真实店名、所在商圈/区县、特色菜品与近期热门原因、信息来源。若确实没搜到足够新店，请如实写明并补充当地老牌稳妥热门店。'
+          }
+        ]
+      }
+    ];
+
+    var verifiedSourceMap = {};
+    var bundle = { news: null, show: null, food: null, verifiedSourceMap: verifiedSourceMap };
+    var firstError = null;
+    var okCount = 0;
+
+    return Promise.all(tasks.map(function (task) {
+      return callChatCompletion(task.messages, {
+        aiConfig: hotCfg.aiConfig,
+        webSearchMode: hotCfg.webSearchMode,
+        freshnessDays: task.freshnessDays,
+        temperature: 0.2,
+        timeoutMs: 45000,
+        returnMeta: true
+      }).then(function (res) {
+        okCount++;
+        bundle[task.key] = {
+          text: res.content,
+          sourcesText: formatVerifiedSourcesBlock(task.prefix, res.sources, verifiedSourceMap)
+        };
+      }).catch(function (err) {
+        if (!firstError) firstError = err;
+        bundle[task.key] = {
+          text: '（本路联网检索暂未成功：' + (err && err.message ? err.message : '请求失败') + '）',
+          sourcesText: '无'
+        };
+      });
+    })).then(function () {
+      if (okCount === 0) {
+        throw firstError || new Error('3 路联网检索均失败，请检查联网模型配置');
+      }
+      return bundle;
+    });
+  }
+
+  function buildHotWriterMessages(match, locationInfo, researchBundle) {
     var recentNotes = (match.notes || []).slice(0, 6);
     var notesText = recentNotes.length
       ? recentNotes.map(function (n) { return '- [' + n.date + '] ' + n.text; }).join('\n')
@@ -1465,36 +1687,31 @@
       : locationInfo.city + '全市范围热门商圈与场馆';
 
     var sysPrompt =
-      '你帮用户基于【真实联网搜索到的最新信息】，给相亲对象生成 3 条“热点热聊”微信开场白。写作遵循“说人话”原则：事实必须来自联网搜索结果，严禁编造不存在的新闻、演出、餐厅或时间地点；直接写真人微信里随手发的一两句短话。\n' +
-      '必须严格按顺序返回 3 条热点话题：\n' +
-      '1. 第1条 tag="热点新闻"：近 3-7 天国内或国际热门事件（优先科技、文化、生活趣闻、体育等轻松有聊头的话题），严禁沉重灾难、事故和引战政治争议。\n' +
-      '2. 第2条 tag="当地演出"：搜索目标地区（' + areaRule + '）近期正在上演或即将开演的真实文娱演出、展览、脱口秀、音乐会或特色市集，优先结合她的兴趣。\n' +
-      '3. 第3条 tag="热门餐厅"：搜索目标地区（' + areaRule + '）近期真实口碑热门餐厅、网红新店或排队人气店，优先贴合她的口味兴趣并避开避雷点。\n' +
-      '格式与话术硬性要求：\n' +
-      '1. context（15-38字）：用一句话交代真实背景（如事件要点、演出/展馆+时间、店名+所在商圈/特色菜），方便用户心里有底，禁止空话。\n' +
-      '2. opener（12-32字）：自然微信开场白，不要 Emoji；严禁“对了”“突然想起”“话说”“听说最近”“不知道你”“最近忙不忙”“值得一提的是”等 AI 套话。\n' +
-      '3. followup（15-35字）：用大白话直接说“她回什么就怎么接”，禁用说教腔。\n' +
-      '4. 适配她的回应节奏：' + paceRule + ' 贴合当前聊天场景、双方关系阶段，并严格避开避雷点。\n' +
-      '5. 只输出纯 JSON 数组，不要 Markdown 代码块、不要多余解释。固定返回 3 条对象，tag 依次为 "热点新闻"、"当地演出"、"热门餐厅"，每条字段为 {"tag": "...", "context": "简短真实背景", "opener": "微信开场白", "followup": "接话建议"}。';
+      '你帮用户把联网查证后的真实热点素材，改写成发给相亲对象的 3 条微信开场白。\n' +
+      SHUORENHUA_CORE_RULES + '\n' +
+      '素材选用与真实性铁律：\n' +
+      '1. 只能从下方【联网查证素材】里每类挑 1 条成稿，严禁编造素材里没有的新闻、演出名、餐厅名、时间或链接。\n' +
+      '2. 若某类素材标注“未搜到确切本地演出/新店”或检索失败，必须在 context 里如实注明降级情况（例如“近期未搜到确切本地演出，改为近期热映新片：……”），绝不硬凑假本地信息。\n' +
+      '3. 热点热聊专属风格对照：\n' +
+      '   - 反例（禁写）：听说最近杭州大剧院有个超赞的音乐剧，感觉挺有意思的，不知道你周末有没有兴趣去看呀？\n' +
+      '   - 正例（照写）：大剧院这周末加场了《剧院魅影》，你平时看音乐剧吗\n' +
+      '   - 反例（禁写）：对了，最近西湖边新开了家超火的网红日料，据说排队很久，你想去尝尝吗？\n' +
+      '   - 正例（照写）：西湖边新开那家山野日料最近排队挺夸张，你吃过没\n' +
+      '4. 适配她的回应节奏：' + paceRule + ' 贴合当前聊天场景和关系阶段，并严格避开避雷点。\n' +
+      '5. 只输出纯 JSON 数组，不要 Markdown 代码块、不要多余解释。固定返回 3 条对象，tag 依次为 "热点新闻"、"当地演出"、"热门餐厅"，每条字段为：' +
+      '{"tag": "...", "context": "15-38字真实背景摘要", "sourceDate": "日期如12月8日或本周末，不确定留空", "sourceName": "来源媒体或平台名，不确定留空", "sourceId": "对应可验证来源编号如N1/S1/R1，无则留空", "opener": "12-32字微信开场白", "followup": "15-35字大白话接话建议"}。';
 
     var userPrompt =
       '【当前时刻】' + formatFullDate() + ' ' + getTimeContextLabel() + '\n' +
       '【当下场景】' + (selectedScene || '不限场景，贴合当前时段') + '\n' +
-      '【本地演出与餐厅搜索目标地】' + areaRule + '\n\n' +
-      '【我的说话语气与资料】\n' +
-      '- 地区：' + formatPlaceLabel(state.me.city, state.me.district) + '\n' +
-      '- 职业：' + (state.me.job || '未填') + '\n' +
-      '- 兴趣：' + (state.me.interests || '未填') + '\n' +
-      '- 说话语气：' + (state.me.tone || '随和接地气') + '\n\n' +
-      '【对方档案】\n' +
-      '- 称呼：' + (match.name || '对方') + '\n' +
-      '- 地区：' + formatPlaceLabel(match.city, match.district) + '\n' +
-      '- 关系阶段：' + (match.stage || '初识破冰') + '\n' +
-      '- 回应节奏：' + (match.pace || '正常互动') + '\n' +
-      '- 兴趣与性格：' + (match.traits || '未填') + '\n' +
-      '- 避雷点：' + (match.avoid || '无') + '\n\n' +
+      '【目标地区】' + areaRule + '\n\n' +
+      '【联网查证素材 1 · 热点新闻（近7天）】\n' + researchBundle.news.text + '\n可引用来源编号：\n' + researchBundle.news.sourcesText + '\n\n' +
+      '【联网查证素材 2 · 当地演出（近30天）】\n' + researchBundle.show.text + '\n可引用来源编号：\n' + researchBundle.show.sourcesText + '\n\n' +
+      '【联网查证素材 3 · 热门餐厅（近30天）】\n' + researchBundle.food.text + '\n可引用来源编号：\n' + researchBundle.food.sourcesText + '\n\n' +
+      '【我的说话语气】' + (state.me.tone || '随和接地气') + '（地区：' + formatPlaceLabel(state.me.city, state.me.district) + '，职业：' + (state.me.job || '未填') + '，兴趣：' + (state.me.interests || '未填') + '）\n' +
+      '【对方档案】称呼：' + (match.name || '对方') + '；地区：' + formatPlaceLabel(match.city, match.district) + '；阶段：' + (match.stage || '初识破冰') + '；节奏：' + (match.pace || '正常互动') + '；兴趣性格：' + (match.traits || '未填') + '；避雷点：' + (match.avoid || '无') + '\n' +
       '【最近随手记】\n' + notesText + '\n\n' +
-      '【已聊过或刚看过的开场白（务必换新热点、勿重复）】\n' + avoidHistoryText;
+      '【已聊过或刚看过的开场白（本次务必换角度、勿重复）】\n' + avoidHistoryText;
 
     return [
       { role: 'system', content: sysPrompt },
@@ -1564,20 +1781,26 @@
     }
 
     var targetMatchId = match.id;
-    setGenerateLoading(true, '联网搜热点中…');
+    setGenerateLoading(true, '3路联网查证中…');
     if (locationInfo.fallbackToMe) {
       showToast('对象未填城市，暂按「' + locationInfo.label + '」搜演出和餐厅');
     }
 
-    var messages = buildHotTopicMessages(match, locationInfo);
-    callChatCompletion(messages, {
-      aiConfig: hotCfg.aiConfig,
-      webSearchMode: hotCfg.webSearchMode,
-      temperature: 0.75,
-      timeoutMs: 60000
-    })
+    var writerCfg = resolveWriterAiConfig(hotCfg);
+    var latestSourceMap = {};
+    fetchHotResearchBundle(match, hotCfg, locationInfo)
+      .then(function (researchBundle) {
+        latestSourceMap = researchBundle.verifiedSourceMap || {};
+        setGenerateLoading(true, '说人话润色中…');
+        var writerMessages = buildHotWriterMessages(match, locationInfo, researchBundle);
+        return callChatCompletion(writerMessages, {
+          aiConfig: writerCfg,
+          temperature: 0.7,
+          timeoutMs: 45000
+        });
+      })
       .then(function (rawText) {
-        var newHotTopics = parseHotTopicsResponse(rawText);
+        var newHotTopics = parseHotTopicsResponse(rawText, latestSourceMap);
         var currentMatch = null;
         for (var i = 0; i < state.matches.length; i++) {
           if (state.matches[i].id === targetMatchId) {
