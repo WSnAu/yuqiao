@@ -36,6 +36,7 @@
   var notesExpanded = false;
   var editingNoteId = null;
   var toastTimer = null;
+  var confirmSheetAction = null;
   var isGenerating = false;
   var isTestingAi = false;
   var isTestingHotAi = false;
@@ -243,6 +244,37 @@
     document.body.classList.toggle('is-scrolled', top > 4);
   }
 
+  function syncCtaDockBodyClass() {
+    document.body.classList.toggle('has-cta-dock', currentTab === 'today' && !!getActiveMatch());
+  }
+
+  function autoResizeTextarea(el) {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.max(44, el.scrollHeight) + 'px';
+  }
+
+  function autoResizeAllTextareas(root) {
+    var scope = root || document;
+    var list = scope.querySelectorAll('.textarea--auto');
+    for (var i = 0; i < list.length; i++) {
+      autoResizeTextarea(list[i]);
+    }
+  }
+
+  function toggleSecretInput(inputId, btnId) {
+    var input = document.getElementById(inputId);
+    var btn = document.getElementById(btnId);
+    if (!input) return;
+    var show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    btn.innerHTML = show
+      ? '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.6 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>'
+      : '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+  }
+
   function switchTab(tab) {
     var prevTab = currentTab;
     if (prevTab && prevTab !== tab) {
@@ -259,6 +291,7 @@
       navBtns[j].classList.toggle('is-active', navBtns[j].getAttribute('data-tab') === tab);
     }
     syncNavIndicator(tab);
+    syncCtaDockBodyClass();
     if (tab === 'today') renderToday();
     if (tab === 'matches') renderMatches();
     if (tab === 'settings') renderSettings();
@@ -296,6 +329,7 @@
     }).join('');
 
     if (!match) {
+      syncCtaDockBodyClass();
       nameEl.textContent = '暂无对象';
       stageEl.classList.add('is-hidden');
       metaEl.textContent = getTimeContextLabel();
@@ -314,6 +348,7 @@
       return;
     }
 
+    syncCtaDockBodyClass();
     stageEl.classList.remove('is-hidden');
     ctaDock.classList.remove('is-hidden');
     nameEl.textContent = match.name || '未命名对象';
@@ -458,7 +493,7 @@
                   '<button class="icon-btn icon-btn--edit" type="button" data-edit-note="' + escapeHtml(n.id) + '" aria-label="编辑这条近况">' +
                     '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>' +
                   '</button>' +
-                  '<button class="icon-btn" type="button" data-delete-note="' + escapeHtml(n.id) + '" aria-label="删除这条近况">' +
+                  '<button class="icon-btn icon-btn--delete" type="button" data-delete-note="' + escapeHtml(n.id) + '" aria-label="删除这条近况">' +
                     '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
                   '</button>' +
                 '</div>' +
@@ -469,7 +504,25 @@
       : '<div class="empty-box"><p class="empty-box__text">还没有近况记录，随手记一句她的朋友圈或微信聊天内容，话题会更贴近你们。</p></div>';
 
     bodyEl.innerHTML =
+      '<section class="notes-section">' +
+        '<div class="section-head">' +
+          '<h2 class="section-head__title">近况随手记</h2>' +
+        '</div>' +
+
+        '<div class="note-compose">' +
+          '<textarea id="new-note-input" class="textarea textarea--open" placeholder="记一句她的近况，或直接粘贴微信聊天片段…"></textarea>' +
+          '<div class="note-capture__footer">' +
+            '<button id="add-note-btn" class="btn btn--primary btn--compact" type="button">记一笔</button>' +
+          '</div>' +
+        '</div>' +
+
+        notesHtml +
+      '</section>' +
+
       '<section class="profile-form">' +
+        '<div class="section-head">' +
+          '<h2 class="section-head__title">对象档案</h2>' +
+        '</div>' +
         '<label class="field">' +
           '<span class="field__label">称呼</span>' +
           '<textarea id="match-name-input" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="name" placeholder="如：林小姐">' + escapeHtml(match.name) + '</textarea>' +
@@ -494,33 +547,19 @@
         '</div>' +
         '<label class="field">' +
           '<span class="field__label">兴趣与性格</span>' +
-          '<textarea class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="traits" placeholder="如：胶片摄影、养猫、喜欢清淡日料">' + escapeHtml(match.traits) + '</textarea>' +
+          '<textarea class="textarea textarea--auto" rows="1" data-match-field="traits" placeholder="如：胶片摄影、养猫、喜欢清淡日料">' + escapeHtml(match.traits) + '</textarea>' +
         '</label>' +
         '<label class="field">' +
           '<span class="field__label">避雷点</span>' +
-          '<textarea class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="avoid" placeholder="如：不爱聊加班和催婚">' + escapeHtml(match.avoid) + '</textarea>' +
+          '<textarea class="textarea textarea--auto" rows="1" data-match-field="avoid" placeholder="如：不爱聊加班和催婚">' + escapeHtml(match.avoid) + '</textarea>' +
         '</label>' +
-        '<div class="form-footer-row">' +
-          '<button id="delete-match-btn" class="danger-link" type="button">删除对象</button>' +
-        '</div>' +
       '</section>' +
 
-      '<div class="section-divider"></div>' +
+      '<div class="danger-card">' +
+        '<button id="delete-match-btn" class="danger-link" type="button">删除对象</button>' +
+      '</div>';
 
-      '<section class="notes-section">' +
-        '<div class="section-head section-head--ruled">' +
-          '<h2 class="section-head__title">近况随手记</h2>' +
-        '</div>' +
-
-        '<div class="note-compose">' +
-          '<textarea id="new-note-input" class="textarea textarea--open" placeholder="记一句她的近况，或直接粘贴微信聊天片段…"></textarea>' +
-          '<div class="note-capture__footer">' +
-            '<button id="add-note-btn" class="btn btn--primary btn--compact" type="button">记一笔</button>' +
-          '</div>' +
-        '</div>' +
-
-        notesHtml +
-      '</section>';
+    autoResizeAllTextareas(bodyEl);
   }
 
   function renderSettings() {
@@ -580,6 +619,7 @@
     }
 
     document.getElementById('history-talked-count').textContent = collectTalkedHistory('all').length + ' 条';
+    autoResizeAllTextareas(document.getElementById('view-settings'));
   }
 
   function collectTalkedHistory(filterMatchId) {
@@ -642,6 +682,38 @@
     document.body.classList.toggle('has-sheet-open', anyOpen);
   }
 
+  function openConfirmSheet(options) {
+    var opts = options || {};
+    var backdrop = document.getElementById('confirm-sheet-backdrop');
+    var titleEl = document.getElementById('confirm-sheet-title');
+    var msgEl = document.getElementById('confirm-sheet-msg');
+    var previewEl = document.getElementById('confirm-sheet-preview');
+    var okBtn = document.getElementById('confirm-sheet-ok');
+    if (!backdrop || !titleEl || !msgEl || !previewEl || !okBtn) return;
+
+    titleEl.textContent = opts.title || '确认操作';
+    msgEl.textContent = opts.message || '';
+    msgEl.classList.toggle('is-hidden', !opts.message);
+
+    var previewText = (opts.preview || '').trim();
+    previewEl.textContent = previewText;
+    previewEl.classList.toggle('is-hidden', !previewText);
+
+    okBtn.textContent = opts.confirmText || '确认';
+    okBtn.className = 'btn btn--full ' + (opts.danger === false ? 'btn--primary' : 'btn--danger');
+    confirmSheetAction = typeof opts.onConfirm === 'function' ? opts.onConfirm : null;
+
+    backdrop.classList.add('is-open');
+    syncSheetBodyLock();
+  }
+
+  function closeConfirmSheet() {
+    var backdrop = document.getElementById('confirm-sheet-backdrop');
+    if (backdrop) backdrop.classList.remove('is-open');
+    confirmSheetAction = null;
+    syncSheetBodyLock();
+  }
+
   function openHistorySheet() {
     historyFilterMatchId = 'all';
     renderHistorySheet();
@@ -699,7 +771,7 @@
           '<div class="history-item__actions">' +
             '<button class="btn btn--secondary btn--xs" type="button" data-history-action="copy" data-history-match="' +
               escapeHtml(item.matchId) + '" data-history-opener="' + escapeHtml(item.opener) + '">复制</button>' +
-            '<button class="btn btn--secondary btn--xs" type="button" data-history-action="delete" data-history-match="' +
+            '<button class="btn btn--danger-soft btn--xs" type="button" data-history-action="delete" data-history-match="' +
               escapeHtml(item.matchId) + '" data-history-opener="' + escapeHtml(item.opener) + '">删除</button>' +
           '</div>' +
         '</div>'
@@ -884,13 +956,19 @@
         var nextState = normalizeImportedState(parsed);
         var matchCount = nextState.matches.length;
         var noteCount = nextState.matches.reduce(function (sum, m) { return sum + m.notes.length; }, 0);
-        if (window.confirm('确定恢复备份吗？将覆盖当前本机数据（备份内含 ' + matchCount + ' 位对象、' + noteCount + ' 条近况）。')) {
-          state = nextState;
-          historyFilterMatchId = 'all';
-          saveState();
-          renderSettings();
-          showToast('备份已恢复');
-        }
+        openConfirmSheet({
+          title: '恢复这份备份？',
+          message: '将覆盖当前本机数据（备份内含 ' + matchCount + ' 位对象、' + noteCount + ' 条近况）。',
+          confirmText: '确认恢复',
+          danger: true,
+          onConfirm: function () {
+            state = nextState;
+            historyFilterMatchId = 'all';
+            saveState();
+            renderSettings();
+            showToast('备份已恢复');
+          }
+        });
       } catch (err) {
         showToast('这个文件不是有效的语桥备份，请选导出的 .json 文件');
       } finally {
@@ -2194,6 +2272,9 @@
     if (nameInput) {
       nameInput.focus();
       nameInput.select();
+      if (nameInput.scrollIntoView) {
+        nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
     }
   }
 
@@ -2284,6 +2365,14 @@
 
       if (action === 'copy') {
         copyText(topic.opener);
+        var copyLabel = btn.querySelector('span');
+        if (copyLabel) {
+          copyLabel.textContent = '已复制';
+          if (btn._copyTimer) clearTimeout(btn._copyTimer);
+          btn._copyTimer = setTimeout(function () {
+            copyLabel.textContent = '复制';
+          }, 1200);
+        }
       } else if (action === 'talked') {
         topic.talked = !topic.talked;
         saveState();
@@ -2365,6 +2454,7 @@
           ts: Date.now(),
           text: text
         });
+        notesExpanded = true;
         saveState();
         renderMatches();
         showToast('已记一笔，生成话题时会自动参考');
@@ -2424,25 +2514,60 @@
       var delNoteBtn = e.target.closest('[data-delete-note]');
       if (delNoteBtn) {
         var noteId = delNoteBtn.getAttribute('data-delete-note');
-        match.notes = match.notes.filter(function (n) { return n.id !== noteId; });
-        if (editingNoteId === noteId) editingNoteId = null;
-        if (!match.notes.length) notesExpanded = false;
-        saveState();
-        renderMatches();
-        showToast('已删除这条近况');
+        var targetNote = null;
+        for (var dIdx = 0; dIdx < match.notes.length; dIdx++) {
+          if (match.notes[dIdx].id === noteId) {
+            targetNote = match.notes[dIdx];
+            break;
+          }
+        }
+        if (!targetNote) return;
+        var targetMatchId = match.id;
+        openConfirmSheet({
+          title: '删除这条近况？',
+          message: '删除后无法恢复，生成话题时将不再参考这条记录。',
+          preview: targetNote.text,
+          confirmText: '删除',
+          danger: true,
+          onConfirm: function () {
+            var active = null;
+            for (var mFind = 0; mFind < state.matches.length; mFind++) {
+              if (state.matches[mFind].id === targetMatchId) {
+                active = state.matches[mFind];
+                break;
+              }
+            }
+            if (!active) return;
+            active.notes = active.notes.filter(function (n) { return n.id !== noteId; });
+            if (editingNoteId === noteId) editingNoteId = null;
+            if (!active.notes.length) notesExpanded = false;
+            saveState();
+            renderMatches();
+            showToast('已删除这条近况');
+          }
+        });
         return;
       }
 
       if (e.target.closest('#delete-match-btn')) {
         var label = match.name || '这位对象';
-        if (!window.confirm('确定删除「' + label + '」的档案和近况记录吗？删除后无法恢复。')) return;
-        state.matches = state.matches.filter(function (m) { return m.id !== match.id; });
-        state.activeMatchId = state.matches.length ? state.matches[0].id : '';
-        notesExpanded = false;
-        editingNoteId = null;
-        saveState();
-        renderMatches();
-        showToast('已删除对象档案');
+        var deletingMatchId = match.id;
+        var noteTotal = match.notes.length;
+        openConfirmSheet({
+          title: '删除「' + label + '」？',
+          message: '档案与 ' + noteTotal + ' 条近况记录将被清空，删除后无法恢复。',
+          confirmText: '删除对象',
+          danger: true,
+          onConfirm: function () {
+            state.matches = state.matches.filter(function (m) { return m.id !== deletingMatchId; });
+            state.activeMatchId = state.matches.length ? state.matches[0].id : '';
+            notesExpanded = false;
+            editingNoteId = null;
+            saveState();
+            renderMatches();
+            showToast('已删除对象档案');
+          }
+        });
       }
     });
 
@@ -2500,8 +2625,7 @@
     });
 
     document.getElementById('toggle-key-btn').addEventListener('click', function () {
-      var input = document.getElementById('ai-apikey');
-      input.type = input.type === 'password' ? 'text' : 'password';
+      toggleSecretInput('ai-apikey', 'toggle-key-btn');
     });
 
     document.getElementById('test-ai-btn').addEventListener('click', testAiConnection);
@@ -2540,8 +2664,7 @@
     });
 
     document.getElementById('toggle-hot-key-btn').addEventListener('click', function () {
-      var input = document.getElementById('hot-ai-apikey');
-      input.type = input.type === 'password' ? 'text' : 'password';
+      toggleSecretInput('hot-ai-apikey', 'toggle-hot-key-btn');
     });
 
     document.getElementById('test-hot-ai-btn').addEventListener('click', testHotAiConnection);
@@ -2565,8 +2688,26 @@
       if (action === 'copy') {
         copyText(opener);
       } else if (action === 'delete') {
-        deleteHistoryItem(matchId, opener);
+        openConfirmSheet({
+          title: '移除这条已聊记录？',
+          message: '移除后该话题可能会在后续生成时重新出现。',
+          preview: opener,
+          confirmText: '移除',
+          danger: true,
+          onConfirm: function () {
+            deleteHistoryItem(matchId, opener);
+          }
+        });
       }
+    });
+    document.getElementById('confirm-sheet-cancel').addEventListener('click', closeConfirmSheet);
+    document.getElementById('confirm-sheet-backdrop').addEventListener('click', function (e) {
+      if (e.target === this) closeConfirmSheet();
+    });
+    document.getElementById('confirm-sheet-ok').addEventListener('click', function () {
+      var action = confirmSheetAction;
+      closeConfirmSheet();
+      if (action) action();
     });
     document.getElementById('export-backup-btn').addEventListener('click', exportBackup);
     document.getElementById('import-backup-btn').addEventListener('click', function () {
@@ -2586,7 +2727,12 @@
 
     document.addEventListener('input', function (e) {
       var target = e.target;
-      if (!target || !target.classList || !target.classList.contains('input--scroll')) return;
+      if (!target || !target.classList) return;
+      if (target.classList.contains('textarea--auto')) {
+        autoResizeTextarea(target);
+        return;
+      }
+      if (!target.classList.contains('input--scroll')) return;
       if (/[\r\n]/.test(target.value)) {
         var pos = target.selectionStart;
         var isUrlOrModel = target.id === 'ai-baseurl' || target.id === 'ai-model' ||
@@ -2634,6 +2780,11 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
+        var confirmBackdrop = document.getElementById('confirm-sheet-backdrop');
+        if (confirmBackdrop && confirmBackdrop.classList.contains('is-open')) {
+          closeConfirmSheet();
+          return;
+        }
         closeMatchSheet();
         closeHistorySheet();
       }

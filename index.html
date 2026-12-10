@@ -74,132 +74,132 @@
       </header>
 
       <div class="page-body page-body--settings">
-        <section class="settings-group">
+        <div class="settings-section">
           <h2 class="section-overline">我的小档案</h2>
+          <section class="settings-group">
+            <div class="form-grid-2">
+              <label class="field">
+                <span class="field__label">我的城市</span>
+                <textarea id="me-city" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：上海"></textarea>
+              </label>
+              <label class="field">
+                <span class="field__label">区县（选填）</span>
+                <textarea id="me-district" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：浦东新区"></textarea>
+              </label>
+            </div>
 
-          <div class="form-grid-2">
             <label class="field">
-              <span class="field__label">我的城市</span>
-              <textarea id="me-city" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：上海"></textarea>
+              <span class="field__label">职业</span>
+              <textarea id="me-job" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：产品运营"></textarea>
             </label>
+
             <label class="field">
-              <span class="field__label">区县（选填）</span>
-              <textarea id="me-district" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：浦东新区"></textarea>
+              <span class="field__label">我的兴趣</span>
+              <textarea id="me-interests" class="textarea textarea--auto" rows="1" placeholder="如：徒步、做饭、看悬疑电影"></textarea>
             </label>
-          </div>
 
-          <label class="field">
-            <span class="field__label">职业</span>
-            <textarea id="me-job" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：产品运营"></textarea>
-          </label>
+            <div class="field">
+              <span class="field__label">说话语气</span>
+              <div id="me-tone-pills" class="pill-wrap" role="group" aria-label="说话语气"></div>
+            </div>
+          </section>
+        </div>
 
-          <label class="field">
-            <span class="field__label">我的兴趣</span>
-            <textarea id="me-interests" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：徒步、做饭、看悬疑电影"></textarea>
-          </label>
-
-          <div class="field">
-            <span class="field__label">说话语气</span>
-            <div id="me-tone-pills" class="pill-wrap" role="group" aria-label="说话语气"></div>
-          </div>
-        </section>
-
-        <div class="section-divider"></div>
-
-        <section class="settings-group">
+        <div class="settings-section">
           <h2 class="section-overline">AI 模型配置</h2>
-
-          <div class="field">
-            <span class="field__label">服务商预设</span>
-            <div id="ai-provider-pills" class="pill-wrap" role="group" aria-label="AI 服务商预设"></div>
-          </div>
-
-          <div id="ai-custom-fields" class="form-grid-2 is-hidden">
-            <label class="field">
-              <span class="field__label">接口地址 (Base URL)</span>
-              <textarea id="ai-baseurl" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.example.com/v1"></textarea>
-            </label>
-            <label class="field">
-              <span class="field__label">模型名称</span>
-              <textarea id="ai-model" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="如：deepseek-chat"></textarea>
-            </label>
-          </div>
-
-          <div class="field">
-            <span class="field__label">API Key</span>
-            <div class="key-row">
-              <div class="key-input-wrap">
-                <input id="ai-apikey" class="input" type="password" placeholder="sk-..." autocomplete="off">
-                <button id="toggle-key-btn" class="key-eye-btn" type="button" aria-label="显示或隐藏 API Key">
-                  <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                </button>
-              </div>
-              <button id="test-ai-btn" class="btn--text" type="button">测试连接</button>
+          <section class="settings-group">
+            <div class="field">
+              <span class="field__label">服务商预设</span>
+              <div id="ai-provider-pills" class="pill-wrap" role="group" aria-label="AI 服务商预设"></div>
             </div>
-          </div>
-        </section>
 
-        <div class="section-divider"></div>
+            <div id="ai-custom-fields" class="form-grid-2 is-hidden">
+              <label class="field">
+                <span class="field__label">接口地址 (Base URL)</span>
+                <textarea id="ai-baseurl" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.example.com/v1"></textarea>
+              </label>
+              <label class="field">
+                <span class="field__label">模型名称</span>
+                <textarea id="ai-model" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="如：deepseek-chat"></textarea>
+              </label>
+            </div>
 
-        <section class="settings-group">
+            <div class="field">
+              <span class="field__label">API Key</span>
+              <div class="key-row">
+                <div class="key-input-wrap">
+                  <input id="ai-apikey" class="input" type="password" placeholder="sk-..." autocomplete="off">
+                  <button id="toggle-key-btn" class="key-eye-btn" type="button" aria-label="显示或隐藏 API Key" aria-pressed="false">
+                    <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+                <button id="test-ai-btn" class="btn--text" type="button">测试连接</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="settings-section">
           <h2 class="section-overline">热点联网模型（热点热聊）</h2>
-
-          <div class="field">
-            <span class="field__label">联网模型预设</span>
-            <div id="hot-ai-provider-pills" class="pill-wrap" role="group" aria-label="热点联网模型预设"></div>
-            <p id="hot-ai-hint" class="field-hint"></p>
-          </div>
-
-          <div id="hot-ai-custom-fields" class="form-grid-2 is-hidden">
-            <label class="field">
-              <span class="field__label">接口地址 (Base URL)</span>
-              <textarea id="hot-ai-baseurl" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.example.com/v1"></textarea>
-            </label>
-            <label class="field">
-              <span class="field__label">模型名称</span>
-              <textarea id="hot-ai-model" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="如：qwen-plus"></textarea>
-            </label>
-          </div>
-
-          <div id="hot-ai-key-field" class="field is-hidden">
-            <span class="field__label">API Key</span>
-            <div class="key-row">
-              <div class="key-input-wrap">
-                <input id="hot-ai-apikey" class="input" type="password" placeholder="sk-..." autocomplete="off">
-                <button id="toggle-hot-key-btn" class="key-eye-btn" type="button" aria-label="显示或隐藏热点模型 API Key">
-                  <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                </button>
-              </div>
-              <button id="test-hot-ai-btn" class="btn--text" type="button">测试联网</button>
+          <section class="settings-group">
+            <div class="field">
+              <span class="field__label">联网模型预设</span>
+              <div id="hot-ai-provider-pills" class="pill-wrap" role="group" aria-label="热点联网模型预设"></div>
+              <p id="hot-ai-hint" class="field-hint"></p>
             </div>
-          </div>
-        </section>
 
-        <div class="section-divider"></div>
+            <div id="hot-ai-custom-fields" class="form-grid-2 is-hidden">
+              <label class="field">
+                <span class="field__label">接口地址 (Base URL)</span>
+                <textarea id="hot-ai-baseurl" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.example.com/v1"></textarea>
+              </label>
+              <label class="field">
+                <span class="field__label">模型名称</span>
+                <textarea id="hot-ai-model" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="如：qwen-plus"></textarea>
+              </label>
+            </div>
 
-        <section class="settings-group">
+            <div id="hot-ai-key-field" class="field is-hidden">
+              <span class="field__label">API Key</span>
+              <div class="key-row">
+                <div class="key-input-wrap">
+                  <input id="hot-ai-apikey" class="input" type="password" placeholder="sk-..." autocomplete="off">
+                  <button id="toggle-hot-key-btn" class="key-eye-btn" type="button" aria-label="显示或隐藏热点模型 API Key" aria-pressed="false">
+                    <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+                <button id="test-hot-ai-btn" class="btn--text" type="button">测试联网</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="settings-section">
           <h2 class="section-overline">历史与本机备份</h2>
-
-          <button id="history-row-btn" class="list-row" type="button">
-            <span>历史已聊话题</span>
-            <span class="list-row__right">
-              <span id="history-talked-count">0 条</span>
-              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-            </span>
-          </button>
-
-          <div class="backup-actions">
-            <button id="export-backup-btn" class="action-link" type="button">
-              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
-              <span>导出备份</span>
+          <section class="settings-group">
+            <button id="history-row-btn" class="list-row" type="button">
+              <span>历史已聊话题</span>
+              <span class="list-row__right">
+                <span id="history-talked-count">0 条</span>
+                <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+              </span>
             </button>
-            <button id="import-backup-btn" class="action-link" type="button">
-              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
-              <span>恢复备份</span>
-            </button>
-          </div>
-          <input id="import-backup-file" class="is-hidden" type="file" accept="application/json,.json">
-        </section>
+
+            <div class="backup-actions">
+              <button id="export-backup-btn" class="action-link" type="button">
+                <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+                <span>导出备份</span>
+              </button>
+              <button id="import-backup-btn" class="action-link" type="button">
+                <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+                <span>恢复备份</span>
+              </button>
+            </div>
+            <input id="import-backup-file" class="is-hidden" type="file" accept="application/json,.json">
+          </section>
+        </div>
+
+        <p class="settings-footnote">所有档案与配置均自动保存在本机</p>
       </div>
     </main>
 
@@ -252,6 +252,21 @@
       </div>
       <div id="history-filter-pills" class="pill-row"></div>
       <div id="history-list" class="history-list"></div>
+    </div>
+  </div>
+
+  <!-- 通用确认弹层 -->
+  <div id="confirm-sheet-backdrop" class="sheet-backdrop sheet-backdrop--confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-sheet-title" aria-describedby="confirm-sheet-msg">
+    <div class="sheet sheet--confirm">
+      <div class="confirm-sheet__body">
+        <h2 id="confirm-sheet-title" class="confirm-sheet__title">确认操作</h2>
+        <p id="confirm-sheet-msg" class="confirm-sheet__msg"></p>
+        <p id="confirm-sheet-preview" class="confirm-sheet__preview is-hidden"></p>
+      </div>
+      <div class="confirm-sheet__actions">
+        <button id="confirm-sheet-ok" class="btn btn--danger btn--full" type="button">删除</button>
+        <button id="confirm-sheet-cancel" class="btn btn--secondary btn--full" type="button">取消</button>
+      </div>
     </div>
   </div>
 
