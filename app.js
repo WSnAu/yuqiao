@@ -36,6 +36,7 @@
   var notesExpanded = false;
   var editingNoteId = null;
   var toastTimer = null;
+  var topBarSyncTimer = null;
   var confirmSheetAction = null;
   var isGenerating = false;
   var isTestingAi = false;
@@ -239,8 +240,10 @@
     navEl.style.setProperty('--active-tab-index', String(idx < 0 ? 0 : idx));
   }
 
-  function syncTopBarScroll() {
-    var top = window.scrollY || document.documentElement.scrollTop || 0;
+  function syncTopBarScroll(forcedTop) {
+    var top = typeof forcedTop === 'number'
+      ? forcedTop
+      : (window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0);
     document.body.classList.toggle('is-scrolled', top > 4);
   }
 
@@ -278,8 +281,12 @@
   function switchTab(tab) {
     var prevTab = currentTab;
     if (prevTab && prevTab !== tab) {
-      tabScrollTop[prevTab] = window.scrollY || document.documentElement.scrollTop || 0;
+      tabScrollTop[prevTab] = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
     }
+    var targetTop = prevTab !== tab
+      ? (tabScrollTop[tab] || 0)
+      : (window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0);
+    syncTopBarScroll(targetTop);
     currentTab = tab;
     var views = ['today', 'matches', 'settings'];
     for (var i = 0; i < views.length; i++) {
@@ -296,9 +303,20 @@
     if (tab === 'matches') renderMatches();
     if (tab === 'settings') renderSettings();
     if (prevTab !== tab) {
-      window.scrollTo(0, tabScrollTop[tab] || 0);
+      document.documentElement.scrollTop = targetTop;
+      document.body.scrollTop = targetTop;
+      window.scrollTo(0, targetTop);
     }
-    syncTopBarScroll();
+    syncTopBarScroll(targetTop);
+    if (topBarSyncTimer) clearTimeout(topBarSyncTimer);
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(function () {
+        syncTopBarScroll();
+      });
+    }
+    topBarSyncTimer = setTimeout(function () {
+      syncTopBarScroll();
+    }, 80);
   }
 
   function renderToday() {

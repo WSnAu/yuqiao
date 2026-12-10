@@ -174,20 +174,33 @@ button {
   position: sticky;
   top: 0;
   z-index: 20;
-  background-color: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border-bottom: 0.5px solid transparent;
+  isolation: isolate;
   padding: calc(6px + env(safe-area-inset-top)) 16px 6px;
   min-height: 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  transition: background-color 220ms var(--ease), border-color 220ms var(--ease);
 }
 
-body.is-scrolled .top-bar {
+.top-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  background-color: transparent;
+  border-bottom: 0.5px solid transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: opacity 180ms var(--ease);
+}
+
+body.is-scrolled .top-bar::before {
+  opacity: 1;
+  visibility: visible;
   background-color: var(--bar-bg);
   -webkit-backdrop-filter: saturate(190%) blur(24px);
   backdrop-filter: saturate(190%) blur(24px);
@@ -1207,14 +1220,14 @@ body.has-cta-dock .toast {
 .is-hidden { display: none !important; }
 
 @media (prefers-reduced-transparency: reduce) {
-  .top-bar,
-  body.is-scrolled .top-bar,
+  .top-bar::before,
+  body.is-scrolled .top-bar::before,
   .bottom-nav {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
-  body.is-scrolled .top-bar,
+  body.is-scrolled .top-bar::before,
   .bottom-nav {
     background-color: var(--bg-card);
   }
