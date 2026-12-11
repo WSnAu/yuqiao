@@ -169,41 +169,34 @@ button {
   padding-bottom: calc(var(--tab-height) + var(--cta-bar-height) + env(safe-area-inset-bottom) + 20px);
 }
 
-/* ---------- 导航栏（滚动边缘自适应液态玻璃） ---------- */
+/* ---------- 顶部状态栏防系统模糊贴顶层 + 导航栏 ---------- */
+.safe-top-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top, 0px);
+  background-color: var(--bg-canvas);
+  z-index: 35;
+  pointer-events: none;
+}
+
 .top-bar {
   position: sticky;
   top: 0;
   z-index: 20;
-  isolation: isolate;
-  padding: calc(6px + env(safe-area-inset-top)) 16px 6px;
+  background-color: var(--bg-canvas);
+  border-bottom: 0.5px solid transparent;
+  padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
   min-height: 52px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  transition: border-color 180ms var(--ease);
 }
 
-.top-bar::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  background-color: transparent;
-  border-bottom: 0.5px solid transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  transition: opacity 180ms var(--ease);
-}
-
-body.is-scrolled .top-bar::before {
-  opacity: 1;
-  visibility: visible;
-  background-color: var(--bar-bg);
-  -webkit-backdrop-filter: saturate(190%) blur(24px);
-  backdrop-filter: saturate(190%) blur(24px);
+body.is-scrolled .top-bar {
   border-bottom-color: var(--bar-border);
 }
 
@@ -211,6 +204,18 @@ body.is-scrolled .top-bar::before {
   align-items: flex-end;
   padding-top: calc(16px + env(safe-area-inset-top));
   padding-bottom: 6px;
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  .safe-top-bar {
+    height: max(env(safe-area-inset-top, 0px), 16px);
+  }
+  .top-bar {
+    padding-top: calc(max(env(safe-area-inset-top, 0px), 16px) + 8px);
+  }
+  .top-bar--large {
+    padding-top: calc(max(env(safe-area-inset-top, 0px), 16px) + 14px);
+  }
 }
 
 .top-bar--tabs { align-items: center; padding-bottom: 6px; }
@@ -1220,15 +1225,9 @@ body.has-cta-dock .toast {
 .is-hidden { display: none !important; }
 
 @media (prefers-reduced-transparency: reduce) {
-  .top-bar::before,
-  body.is-scrolled .top-bar::before,
   .bottom-nav {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-  }
-
-  body.is-scrolled .top-bar::before,
-  .bottom-nav {
     background-color: var(--bg-card);
   }
 }
