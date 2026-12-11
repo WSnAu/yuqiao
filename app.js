@@ -28,15 +28,24 @@
     { id: 'custom', label: '自定义', baseUrl: '', model: '' }
   ];
 
+  function getDefaultSceneByTime() {
+    var day = new Date().getDay();
+    if (day === 0 || day === 6) return '周末闲聊';
+    return '刚下班';
+  }
+
   var currentTab = 'today';
   var tabScrollTop = { today: 0, matches: 0, settings: 0 };
   var currentTopicMode = 'personal';
-  var selectedScene = '刚下班';
+  var selectedScene = getDefaultSceneByTime();
   var historyFilterMatchId = 'all';
   var notesExpanded = false;
   var editingNoteId = null;
+  var noteDrafts = {};
+  var editingNoteDraft = '';
   var toastTimer = null;
   var topBarSyncTimer = null;
+  var keyboardSyncTimer = null;
   var confirmSheetAction = null;
   var isGenerating = false;
   var isTestingAi = false;
@@ -76,6 +85,10 @@
     var matchId = 'match_demo_lin';
     return {
       activeMatchId: matchId,
+      ui: {
+        topicMode: 'personal',
+        selectedScene: getDefaultSceneByTime()
+      },
       me: {
         city: '上海',
         district: '浦东新区',
@@ -156,6 +169,17 @@
       if (!parsed.hotAi || typeof parsed.hotAi !== 'object') {
         parsed.hotAi = { provider: 'reuse', baseUrl: '', model: '', apiKey: '' };
       }
+      if (!parsed.ui || typeof parsed.ui !== 'object') {
+        parsed.ui = { topicMode: 'personal', selectedScene: getDefaultSceneByTime() };
+      } else {
+        if (parsed.ui.topicMode !== 'personal' && parsed.ui.topicMode !== 'hot') {
+          parsed.ui.topicMode = 'personal';
+        }
+        if (typeof parsed.ui.selectedScene !== 'string' ||
+            (parsed.ui.selectedScene !== '' && SCENES.indexOf(parsed.ui.selectedScene) === -1)) {
+          parsed.ui.selectedScene = getDefaultSceneByTime();
+        }
+      }
       for (var i = 0; i < parsed.matches.length; i++) {
         if (!Array.isArray(parsed.matches[i].todayHotTopics)) parsed.matches[i].todayHotTopics = [];
         if (typeof parsed.matches[i].todayHotDate !== 'string') parsed.matches[i].todayHotDate = '';
@@ -167,6 +191,10 @@
   }
 
   var state = loadState();
+  if (state.ui) {
+    currentTopicMode = state.ui.topicMode === 'hot' ? 'hot' : 'personal';
+    selectedScene = typeof state.ui.selectedScene === 'string' ? state.ui.selectedScene : getDefaultSceneByTime();
+  }
 
   function saveState() {
     try {
@@ -230,6 +258,17 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function keepSelectedPillVisible(containerEl) {
+    if (!containerEl) return;
+    var activePill = containerEl.querySelector('.pill.is-selected');
+    if (!activePill) return;
+    var cWidth = containerEl.clientWidth;
+    if (!cWidth || containerEl.scrollWidth <= cWidth) return;
+    var targetLeft = activePill.offsetLeft - (cWidth - activePill.offsetWidth) / 2;
+    var maxScroll = containerEl.scrollWidth - cWidth;
+    containerEl.scrollLeft = Math.max(0, Math.min(maxScroll, targetLeft));
   }
 
   function syncNavIndicator(tab) {
@@ -345,6 +384,10 @@
       var selected = selectedScene === scene ? ' is-selected' : '';
       return '<button class="pill' + selected + '" type="button" data-scene="' + escapeHtml(scene) + '">' + escapeHtml(scene) + '</button>';
     }).join('');
+    keepSelectedPillVisible(scenesEl);
+
+    var todayView = document.getElementById('view-today');
+    if (todayView) todayView.classList.toggle('view--has-cta', !!match);
 
     if (!match) {
       syncCtaDockBodyClass();
@@ -436,7 +479,7 @@
           '<div class="topic-actions">' +
             '<button class="action-link" type="button" data-action="copy" data-topic-id="' + escapeHtml(t.id) + '">' +
               '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
-              '<span>复制</span>' +
+              '<span>复制开场白</span>' +
             '</button>' +
             '<button class="action-link' + doneCls + '" type="button" data-action="talked" data-topic-id="' + escapeHtml(t.id) + '">' +
               '<svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>' +
@@ -457,6 +500,7 @@
       var selected = match && m.id === match.id ? ' is-selected' : '';
       return '<button class="pill' + selected + '" type="button" role="tab" data-match-id="' + escapeHtml(m.id) + '">' + escapeHtml(m.name || '未命名') + '</button>';
     }).join('');
+    keepSelectedPillVisible(pillsEl);
 
     if (!match) {
       bodyEl.innerHTML =
@@ -493,7 +537,7 @@
               return (
                 '<div class="note-row note-row--editing" data-note-id="' + escapeHtml(n.id) + '">' +
                   '<span class="note-date">' + escapeHtml(n.date) + '</span>' +
-                  '<textarea class="textarea" data-edit-note-input="' + escapeHtml(n.id) + '">' + escapeHtml(n.text) + '</textarea>' +
+                  '<textarea class="textarea" data-edit-note-input="' + escapeHtml(n.id) + '">' + escapeHtml(editingNoteDraft || n.text) + '</textarea>' +
                   '<div class="note-edit__actions">' +
                     '<button class="btn btn--secondary" type="button" data-cancel-edit-note="' + escapeHtml(n.id) + '">取消</button>' +
                     '<button class="btn btn--primary" type="button" data-save-edit-note="' + escapeHtml(n.id) + '">保存</button>' +
@@ -528,7 +572,7 @@
         '</div>' +
 
         '<div class="note-compose">' +
-          '<textarea id="new-note-input" class="textarea textarea--open" placeholder="记一句她的近况，或直接粘贴微信聊天片段…"></textarea>' +
+          '<textarea id="new-note-input" class="textarea textarea--open" placeholder="记一句她的近况，或直接粘贴微信聊天片段…">' + escapeHtml(noteDrafts[match.id] || '') + '</textarea>' +
           '<div class="note-capture__footer">' +
             '<button id="add-note-btn" class="btn btn--primary btn--compact" type="button">记一笔</button>' +
           '</div>' +
@@ -543,16 +587,16 @@
         '</div>' +
         '<label class="field">' +
           '<span class="field__label">称呼</span>' +
-          '<textarea id="match-name-input" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="name" placeholder="如：林小姐">' + escapeHtml(match.name) + '</textarea>' +
+          '<input id="match-name-input" class="input" type="text" enterkeyhint="done" data-match-field="name" placeholder="如：林小姐" value="' + escapeHtml(match.name) + '">' +
         '</label>' +
         '<div class="form-grid-2">' +
           '<label class="field">' +
             '<span class="field__label">所在城市</span>' +
-            '<textarea class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="city" placeholder="如：杭州">' + escapeHtml(match.city) + '</textarea>' +
+            '<input class="input" type="text" enterkeyhint="done" data-match-field="city" placeholder="如：杭州" value="' + escapeHtml(match.city) + '">' +
           '</label>' +
           '<label class="field">' +
             '<span class="field__label">区县（选填）</span>' +
-            '<textarea class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" data-match-field="district" placeholder="如：西湖区">' + escapeHtml(match.district || '') + '</textarea>' +
+            '<input class="input" type="text" enterkeyhint="done" data-match-field="district" placeholder="如：西湖区" value="' + escapeHtml(match.district || '') + '">' +
           '</label>' +
         '</div>' +
         '<div class="field">' +
@@ -696,7 +740,13 @@
   }
 
   function syncSheetBodyLock() {
-    var anyOpen = !!document.querySelector('.sheet-backdrop.is-open');
+    var backdrops = document.querySelectorAll('.sheet-backdrop');
+    var anyOpen = false;
+    for (var i = 0; i < backdrops.length; i++) {
+      var isOpen = backdrops[i].classList.contains('is-open');
+      backdrops[i].setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+      if (isOpen) anyOpen = true;
+    }
     document.body.classList.toggle('has-sheet-open', anyOpen);
   }
 
@@ -737,6 +787,11 @@
     renderHistorySheet();
     document.getElementById('history-sheet-backdrop').classList.add('is-open');
     syncSheetBodyLock();
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(function () {
+        keepSelectedPillVisible(document.getElementById('history-filter-pills'));
+      });
+    }
   }
 
   function closeHistorySheet() {
@@ -758,6 +813,7 @@
           escapeHtml(m.name || '未命名') + '</button>';
       }).join('');
       filterEl.innerHTML = pillsHtml;
+      keepSelectedPillVisible(filterEl);
     } else {
       filterEl.classList.add('is-hidden');
       filterEl.innerHTML = '';
@@ -937,8 +993,19 @@
       activeId = normalizedMatches.length ? normalizedMatches[0].id : '';
     }
 
+    var srcUi = src.ui && typeof src.ui === 'object' ? src.ui : {};
+    var restoredMode = srcUi.topicMode === 'hot' ? 'hot' : 'personal';
+    var restoredScene = (typeof srcUi.selectedScene === 'string' &&
+      (srcUi.selectedScene === '' || SCENES.indexOf(srcUi.selectedScene) !== -1))
+      ? srcUi.selectedScene
+      : getDefaultSceneByTime();
+
     return {
       activeMatchId: activeId,
+      ui: {
+        topicMode: restoredMode,
+        selectedScene: restoredScene
+      },
       me: {
         city: String(srcMe.city || ''),
         district: String(srcMe.district || ''),
@@ -981,7 +1048,13 @@
           danger: true,
           onConfirm: function () {
             state = nextState;
+            currentTopicMode = state.ui ? state.ui.topicMode : 'personal';
+            selectedScene = state.ui ? state.ui.selectedScene : getDefaultSceneByTime();
             historyFilterMatchId = 'all';
+            notesExpanded = false;
+            editingNoteId = null;
+            editingNoteDraft = '';
+            noteDrafts = {};
             saveState();
             renderSettings();
             showToast('备份已恢复');
@@ -2282,17 +2355,22 @@
     state.activeMatchId = newMatch.id;
     notesExpanded = false;
     editingNoteId = null;
+    editingNoteDraft = '';
     saveState();
     closeMatchSheet();
     tabScrollTop.matches = 0;
     switchTab('matches');
-    var nameInput = document.getElementById('match-name-input');
-    if (nameInput) {
-      nameInput.focus();
-      nameInput.select();
-      if (nameInput.scrollIntoView) {
-        nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    var focusNewName = function () {
+      var nameInput = document.getElementById('match-name-input');
+      if (nameInput) {
+        nameInput.focus();
+        nameInput.select();
       }
+    };
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(focusNewName);
+    } else {
+      focusNewName();
     }
   }
 
@@ -2352,6 +2430,8 @@
       var mode = btn.getAttribute('data-topic-mode');
       if (mode && mode !== currentTopicMode) {
         currentTopicMode = mode;
+        state.ui = { topicMode: currentTopicMode, selectedScene: selectedScene };
+        saveState();
         renderToday();
       }
     });
@@ -2361,6 +2441,8 @@
       if (!btn) return;
       var scene = btn.getAttribute('data-scene');
       selectedScene = selectedScene === scene ? '' : scene;
+      state.ui = { topicMode: currentTopicMode, selectedScene: selectedScene };
+      saveState();
       renderToday();
     });
 
@@ -2388,7 +2470,7 @@
           copyLabel.textContent = '已复制';
           if (btn._copyTimer) clearTimeout(btn._copyTimer);
           btn._copyTimer = setTimeout(function () {
-            copyLabel.textContent = '复制';
+            copyLabel.textContent = '复制开场白';
           }, 1200);
         }
       } else if (action === 'talked') {
@@ -2413,6 +2495,7 @@
       state.activeMatchId = btn.getAttribute('data-sheet-match');
       notesExpanded = false;
       editingNoteId = null;
+      editingNoteDraft = '';
       saveState();
       closeMatchSheet();
       renderToday();
@@ -2425,6 +2508,7 @@
       state.activeMatchId = btn.getAttribute('data-match-id');
       notesExpanded = false;
       editingNoteId = null;
+      editingNoteDraft = '';
       saveState();
       renderMatches();
     });
@@ -2433,10 +2517,18 @@
 
     var matchesBody = document.getElementById('matches-body');
     matchesBody.addEventListener('input', function (e) {
-      var field = e.target.getAttribute('data-match-field');
-      if (!field) return;
       var match = getActiveMatch();
       if (!match) return;
+      if (e.target.id === 'new-note-input') {
+        noteDrafts[match.id] = e.target.value;
+        return;
+      }
+      if (e.target.hasAttribute('data-edit-note-input')) {
+        editingNoteDraft = e.target.value;
+        return;
+      }
+      var field = e.target.getAttribute('data-match-field');
+      if (!field) return;
       match[field] = e.target.value;
       saveState();
       if (field === 'name') {
@@ -2472,6 +2564,7 @@
           ts: Date.now(),
           text: text
         });
+        delete noteDrafts[match.id];
         notesExpanded = true;
         saveState();
         renderMatches();
@@ -2481,7 +2574,10 @@
 
       if (e.target.closest('#toggle-notes-btn')) {
         notesExpanded = !notesExpanded;
-        if (!notesExpanded) editingNoteId = null;
+        if (!notesExpanded) {
+          editingNoteId = null;
+          editingNoteDraft = '';
+        }
         renderMatches();
         return;
       }
@@ -2490,6 +2586,13 @@
       if (editNoteBtn) {
         var targetNoteId = editNoteBtn.getAttribute('data-edit-note');
         editingNoteId = targetNoteId;
+        editingNoteDraft = '';
+        for (var eIdx = 0; eIdx < match.notes.length; eIdx++) {
+          if (match.notes[eIdx].id === targetNoteId) {
+            editingNoteDraft = match.notes[eIdx].text || '';
+            break;
+          }
+        }
         renderMatches();
         var editInput = matchesBody.querySelector('[data-edit-note-input="' + targetNoteId + '"]');
         if (editInput) {
@@ -2502,6 +2605,7 @@
 
       if (e.target.closest('[data-cancel-edit-note]')) {
         editingNoteId = null;
+        editingNoteDraft = '';
         renderMatches();
         return;
       }
@@ -2523,6 +2627,7 @@
           }
         }
         editingNoteId = null;
+        editingNoteDraft = '';
         saveState();
         renderMatches();
         showToast('已保存修改');
@@ -2557,7 +2662,10 @@
             }
             if (!active) return;
             active.notes = active.notes.filter(function (n) { return n.id !== noteId; });
-            if (editingNoteId === noteId) editingNoteId = null;
+            if (editingNoteId === noteId) {
+              editingNoteId = null;
+              editingNoteDraft = '';
+            }
             if (!active.notes.length) notesExpanded = false;
             saveState();
             renderMatches();
@@ -2578,9 +2686,11 @@
           danger: true,
           onConfirm: function () {
             state.matches = state.matches.filter(function (m) { return m.id !== deletingMatchId; });
+            delete noteDrafts[deletingMatchId];
             state.activeMatchId = state.matches.length ? state.matches[0].id : '';
             notesExpanded = false;
             editingNoteId = null;
+            editingNoteDraft = '';
             saveState();
             renderMatches();
             showToast('已删除对象档案');
@@ -2734,10 +2844,10 @@
     });
     document.getElementById('import-backup-file').addEventListener('change', handleImportFileChange);
 
-    // 单行横滑输入框禁止换行，粘贴带换行文本时自动压成单行
+    // 原生单行输入框按 Enter 收起手机键盘
     document.addEventListener('keydown', function (e) {
       var target = e.target;
-      if (target && target.classList && target.classList.contains('input--scroll') && e.key === 'Enter') {
+      if (target && target.tagName === 'INPUT' && target.classList && target.classList.contains('input') && e.key === 'Enter') {
         e.preventDefault();
         target.blur();
       }
@@ -2745,54 +2855,72 @@
 
     document.addEventListener('input', function (e) {
       var target = e.target;
-      if (!target || !target.classList) return;
-      if (target.classList.contains('textarea--auto')) {
+      if (target && target.classList && target.classList.contains('textarea--auto')) {
         autoResizeTextarea(target);
-        return;
-      }
-      if (!target.classList.contains('input--scroll')) return;
-      if (/[\r\n]/.test(target.value)) {
-        var pos = target.selectionStart;
-        var isUrlOrModel = target.id === 'ai-baseurl' || target.id === 'ai-model' ||
-          target.id === 'hot-ai-baseurl' || target.id === 'hot-ai-model';
-        var rep = isUrlOrModel ? '' : ' ';
-        var cleaned = target.value.replace(/[\r\n]+/g, rep);
-        var diff = target.value.length - cleaned.length;
-        target.value = cleaned;
-        if (typeof pos === 'number') {
-          var nextPos = Math.max(0, pos - diff);
-          try { target.setSelectionRange(nextPos, nextPos); } catch (err) {}
-        }
       }
     }, true);
 
-    // API Key 框保留 <input> 密码遮罩，额外补充手指横滑查看支持
-    function bindTouchSwipeScroll(inputEl) {
-      if (!inputEl) return;
-      var touchState = { active: false, startX: 0, startY: 0, scrollLeft: 0 };
-      inputEl.addEventListener('touchstart', function (e) {
-        if (!e.touches || e.touches.length !== 1) return;
-        touchState.active = true;
-        touchState.startX = e.touches[0].clientX;
-        touchState.startY = e.touches[0].clientY;
-        touchState.scrollLeft = inputEl.scrollLeft;
-      }, { passive: true });
-      inputEl.addEventListener('touchmove', function (e) {
-        if (!touchState.active || !e.touches || e.touches.length !== 1) return;
-        if (inputEl.scrollWidth <= inputEl.clientWidth) return;
-        var dx = touchState.startX - e.touches[0].clientX;
-        var dy = touchState.startY - e.touches[0].clientY;
-        if (Math.abs(dx) > Math.abs(dy)) {
-          inputEl.scrollLeft = touchState.scrollLeft + dx;
-          e.preventDefault();
-        }
-      }, { passive: false });
-      inputEl.addEventListener('touchend', function () {
-        touchState.active = false;
-      }, { passive: true });
+    // 软键盘聚焦时自动隐藏底部悬浮栏，避免顶起遮挡输入区域
+    function isTextInputElement(el) {
+      if (!el || !el.tagName) return false;
+      if (el.tagName === 'TEXTAREA') return true;
+      if (el.tagName === 'INPUT') {
+        var t = (el.type || 'text').toLowerCase();
+        return t !== 'file' && t !== 'checkbox' && t !== 'radio' && t !== 'button' && t !== 'submit';
+      }
+      return false;
     }
-    bindTouchSwipeScroll(document.getElementById('ai-apikey'));
-    bindTouchSwipeScroll(document.getElementById('hot-ai-apikey'));
+
+    document.addEventListener('focusin', function (e) {
+      if (keyboardSyncTimer) clearTimeout(keyboardSyncTimer);
+      if (isTextInputElement(e.target)) {
+        document.body.classList.add('is-keyboard-open');
+      }
+    });
+
+    document.addEventListener('focusout', function () {
+      if (keyboardSyncTimer) clearTimeout(keyboardSyncTimer);
+      keyboardSyncTimer = setTimeout(function () {
+        if (!isTextInputElement(document.activeElement)) {
+          document.body.classList.remove('is-keyboard-open');
+        }
+      }, 80);
+    });
+
+    // iOS 弹层开启时禁止背板穿透滚动，只放行内部可滚动区域
+    document.addEventListener('touchmove', function (e) {
+      var openBackdrop = document.querySelector('.sheet-backdrop.is-open');
+      if (!openBackdrop) return;
+      var scrollable = e.target.closest('.sheet-list, .history-list, .pill-row, .confirm-sheet__body');
+      if (!scrollable) {
+        e.preventDefault();
+      }
+    }, { passive: false });
+
+    // 为长单行 <input> 补充手指左右滑动查看支持（如长网址、API Key）
+    var swipeScrollState = { el: null, startX: 0, startY: 0, scrollLeft: 0 };
+    document.addEventListener('touchstart', function (e) {
+      var el = e.target && e.target.closest ? e.target.closest('input.input') : null;
+      if (!el || !e.touches || e.touches.length !== 1) return;
+      swipeScrollState.el = el;
+      swipeScrollState.startX = e.touches[0].clientX;
+      swipeScrollState.startY = e.touches[0].clientY;
+      swipeScrollState.scrollLeft = el.scrollLeft;
+    }, { passive: true });
+    document.addEventListener('touchmove', function (e) {
+      var el = swipeScrollState.el;
+      if (!el || !e.touches || e.touches.length !== 1) return;
+      if (el.scrollWidth <= el.clientWidth) return;
+      var dx = swipeScrollState.startX - e.touches[0].clientX;
+      var dy = swipeScrollState.startY - e.touches[0].clientY;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        el.scrollLeft = swipeScrollState.scrollLeft + dx;
+        e.preventDefault();
+      }
+    }, { passive: false });
+    document.addEventListener('touchend', function () {
+      swipeScrollState.el = null;
+    }, { passive: true });
 
     window.addEventListener('scroll', syncTopBarScroll, { passive: true });
 

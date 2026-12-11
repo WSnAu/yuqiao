@@ -81,17 +81,17 @@
             <div class="form-grid-2">
               <label class="field">
                 <span class="field__label">我的城市</span>
-                <textarea id="me-city" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：上海"></textarea>
+                <input id="me-city" class="input" type="text" enterkeyhint="done" placeholder="如：上海">
               </label>
               <label class="field">
                 <span class="field__label">区县（选填）</span>
-                <textarea id="me-district" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：浦东新区"></textarea>
+                <input id="me-district" class="input" type="text" enterkeyhint="done" placeholder="如：浦东新区">
               </label>
             </div>
 
             <label class="field">
               <span class="field__label">职业</span>
-              <textarea id="me-job" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" placeholder="如：产品运营"></textarea>
+              <input id="me-job" class="input" type="text" enterkeyhint="done" placeholder="如：产品运营">
             </label>
 
             <label class="field">
@@ -110,18 +110,18 @@
           <h2 class="section-overline">AI 模型配置</h2>
           <section class="settings-group">
             <div class="field">
-              <span class="field__label">服务商预设</span>
+              <span class="field__label">选择模型</span>
               <div id="ai-provider-pills" class="pill-wrap" role="group" aria-label="AI 服务商预设"></div>
             </div>
 
-            <div id="ai-custom-fields" class="form-grid-2 is-hidden">
+            <div id="ai-custom-fields" class="form-stack is-hidden">
               <label class="field">
-                <span class="field__label">接口地址 (Base URL)</span>
-                <textarea id="ai-baseurl" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.example.com/v1"></textarea>
+                <span class="field__label">接口地址</span>
+                <input id="ai-baseurl" class="input" type="url" enterkeyhint="done" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.example.com/v1">
               </label>
               <label class="field">
                 <span class="field__label">模型名称</span>
-                <textarea id="ai-model" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="如：deepseek-chat"></textarea>
+                <input id="ai-model" class="input" type="text" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="如：deepseek-chat">
               </label>
             </div>
 
@@ -144,19 +144,19 @@
           <h2 class="section-overline">热点联网模型（热点热聊）</h2>
           <section class="settings-group">
             <div class="field">
-              <span class="field__label">联网模型预设</span>
+              <span class="field__label">联网模型</span>
               <div id="hot-ai-provider-pills" class="pill-wrap" role="group" aria-label="热点联网模型预设"></div>
               <p id="hot-ai-hint" class="field-hint"></p>
             </div>
 
-            <div id="hot-ai-custom-fields" class="form-grid-2 is-hidden">
+            <div id="hot-ai-custom-fields" class="form-stack is-hidden">
               <label class="field">
-                <span class="field__label">接口地址 (Base URL)</span>
-                <textarea id="hot-ai-baseurl" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.example.com/v1"></textarea>
+                <span class="field__label">接口地址</span>
+                <input id="hot-ai-baseurl" class="input" type="url" enterkeyhint="done" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.example.com/v1">
               </label>
               <label class="field">
                 <span class="field__label">模型名称</span>
-                <textarea id="hot-ai-model" class="input input--scroll" rows="1" wrap="off" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="如：qwen-plus"></textarea>
+                <input id="hot-ai-model" class="input" type="text" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="如：qwen-plus">
               </label>
             </div>
 
@@ -229,7 +229,7 @@
   </div>
 
   <!-- 对象快速切换抽屉 -->
-  <div id="match-sheet-backdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="选择相亲对象">
+  <div id="match-sheet-backdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-hidden="true" aria-label="选择相亲对象">
     <div class="sheet">
       <div class="sheet__head">
         <h2 class="sheet__title">选择相亲对象</h2>
@@ -237,13 +237,13 @@
           <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
-      <div id="sheet-match-list" class="page-body" style="padding: 0;"></div>
-      <button id="sheet-new-match-btn" class="btn btn--secondary btn--full" type="button">+ 新建对象</button>
+      <div id="sheet-match-list" class="sheet-list"></div>
+      <button id="sheet-new-match-btn" class="btn btn--secondary btn--full" type="button">新建对象</button>
     </div>
   </div>
 
   <!-- 历史已聊话题抽屉 -->
-  <div id="history-sheet-backdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="历史已聊话题">
+  <div id="history-sheet-backdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-hidden="true" aria-label="历史已聊话题">
     <div class="sheet sheet--tall">
       <div class="sheet__head">
         <h2 class="sheet__title">历史已聊话题</h2>
@@ -257,7 +257,7 @@
   </div>
 
   <!-- 通用确认弹层 -->
-  <div id="confirm-sheet-backdrop" class="sheet-backdrop sheet-backdrop--confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-sheet-title" aria-describedby="confirm-sheet-msg">
+  <div id="confirm-sheet-backdrop" class="sheet-backdrop sheet-backdrop--confirm" role="alertdialog" aria-modal="true" aria-hidden="true" aria-labelledby="confirm-sheet-title" aria-describedby="confirm-sheet-msg">
     <div class="sheet sheet--confirm">
       <div class="confirm-sheet__body">
         <h2 id="confirm-sheet-title" class="confirm-sheet__title">确认操作</h2>
